@@ -318,6 +318,8 @@ func TestSafeRedirectPath(t *testing.T) {
 		{"/ok\tx", "/"},
 		{"/ok%00", "/"},
 		{"/ok%5Cx", "/"},
+		{"/%2Fevil.com", "/"},
+		{"/%2F%2Fevil.com", "/"},
 		{"/ok\x7f", "/"},
 		{"\x00/", "/"},
 	}

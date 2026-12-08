@@ -32,7 +32,8 @@ func safeRedirectPath(next string) string {
 		return "/"
 	}
 	u, err := url.Parse(next)
-	if err != nil || u.Scheme != "" || u.Host != "" || hasUnsafePathByte(u.Path) {
+	// the decoded path is checked too, so "/%2F%2Fevil.com" or "/ok%00" cannot turn unsafe after one decode
+	if err != nil || u.Scheme != "" || u.Host != "" || strings.HasPrefix(u.Path, "//") || hasUnsafePathByte(u.Path) {
 		return "/"
 	}
 	return next
