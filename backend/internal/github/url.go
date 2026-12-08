@@ -29,7 +29,8 @@ func ParseURL(raw string) (owner, repo string, number int, err error) {
 	if u.Host != "github.com" {
 		return "", "", 0, ErrInvalidPRURL
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	// split the escaped path so an encoded "/" stays inside its segment and fails the name check
+	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	// expected: [owner, repo, "pull", number, ...]
 	if len(parts) < 4 || parts[2] != "pull" {
 		return "", "", 0, ErrInvalidPRURL

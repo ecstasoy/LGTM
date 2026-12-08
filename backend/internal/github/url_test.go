@@ -66,6 +66,8 @@ func TestParseURL_OwnerRepoValidation(t *testing.T) {
 		{"a/.", false},
 		{"a/%2E%2E", false},
 		{"a/b%2Fc", false},
+		{"o/r%2Fpull%2F1", false},
+		{"o%2Fr/x", false},
 		{"a/b c", false},
 		{"o/" + long(101), false},
 	}
