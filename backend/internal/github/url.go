@@ -12,7 +12,7 @@ import (
 var ErrInvalidPRURL = errors.New("invalid GitHub PR URL")
 
 var (
-	ownerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	ownerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$`)
 	repoPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 )
 
@@ -45,7 +45,7 @@ func ParseURL(raw string) (owner, repo string, number int, err error) {
 	return parts[0], parts[1], n, nil
 }
 
-// validOwner matches GitHub user and organization names.
+// validOwner matches GitHub user and organization names, including Enterprise Managed User logins like "octocat_acme".
 func validOwner(s string) bool { return ownerPattern.MatchString(s) }
 
 // validRepo matches GitHub repository names, excluding the dot segments "." and "..".
