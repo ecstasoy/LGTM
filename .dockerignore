@@ -44,9 +44,9 @@ backend/indexrepo
 # Local secrets
 .env
 .env.*
-!.env.example
 **/.env
 **/.env.*
+!.env.example
 
 # Temporary files
 **/*.tmp
