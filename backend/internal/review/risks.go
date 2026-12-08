@@ -11,13 +11,13 @@ import (
 	"github.com/ecstasoy/LGTM/backend/internal/prompts"
 )
 
-// Risk risks_done 事件 payload 中的一项。
+// Risk is one item of the risks_done payload; normalizeRisks guarantees the enum and range comments below.
 type Risk struct {
 	File       string  `json:"file"`
 	Line       int     `json:"line,omitempty"`
 	Severity   string  `json:"severity"`   // high | medium | low
 	Category   string  `json:"category"`   // bug | security | perf | style | concurrency | breaking | other
-	Confidence float32 `json:"confidence"` // 0.0-1.0，前端按 ≥ 0.9 默认展开
+	Confidence float32 `json:"confidence"` // 0.0-1.0; the frontend expands >= 0.9 by default.
 	Reason     string  `json:"reason"`
 }
 
@@ -27,7 +27,7 @@ var risksSystemByLocale = map[i18n.Locale]string{
 	i18n.EN: "You are a code reviewer. Emit strict JSON exactly as specified, nothing else.",
 }
 
-// RisksStage 渲染 risks.<locale>.tmpl，强制 JSON 输出，解析后 emit 一次 risks_done。
+// RisksStage renders risks.<locale>.tmpl, parses the JSON answer (re-asking once if needed), normalizes it and emits one risks_done.
 type RisksStage struct {
 	Model       string
 	Temperature float32
@@ -72,6 +72,7 @@ func (s RisksStage) Run(ctx context.Context, c prctx.Context, p llm.Provider) (<
 			emit(events, "error", map[string]string{"stage": "risks", "message": err.Error()})
 			return
 		}
+		normalizeRisks(risks)
 
 		select {
 		case <-ctx.Done():

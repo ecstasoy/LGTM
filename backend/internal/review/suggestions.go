@@ -18,15 +18,13 @@ type Patch struct {
 	After  string `json:"after"`
 }
 
-// Suggestion suggestions_done 事件 payload 中的一项。
-// 扩展自 prototype/ 的 data.js shape：title + body 区分摘要与细节；
-// patch 可选 —— LLM 给不出具体代码改写时省略，UI 仅展示 title + body。
+// Suggestion is one item of the suggestions_done payload: title is the summary, body the detail, patch an optional rewrite.
 type Suggestion struct {
 	File        string `json:"file"`
 	Line        int    `json:"line"`
 	StartLine   int    `json:"start_line,omitempty"`   // First line of a multi-line range ending at Line; 0 means Line alone.
 	OutsideDiff bool   `json:"outside_diff,omitempty"` // Line is not a new-side diff line, so GitHub cannot attach it inline.
-	Type        string `json:"type"`                   // bug | style | perf | security | concurrency
+	Type        string `json:"type"`                   // bug | style | perf | security | concurrency | other (normalizeSuggestions fallback)
 	Title       string `json:"title"`
 	Body        string `json:"body"`
 	Patch       *Patch `json:"patch,omitempty"`
@@ -40,7 +38,7 @@ var suggestionsSystemByLocale = map[i18n.Locale]string{
 	i18n.EN: "You are a code reviewer. Emit strict JSON exactly as specified, nothing else. Write every string field in English.",
 }
 
-// SuggestionsStage renders suggestions.<locale>.tmpl, parses the strict JSON, anchors it to the L2 diffs and emits one suggestions_done.
+// SuggestionsStage renders suggestions.<locale>.tmpl, parses the JSON answer (re-asking once if needed), normalizes and anchors it, and emits one suggestions_done.
 type SuggestionsStage struct {
 	Model       string
 	Temperature float32
@@ -86,6 +84,7 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 			return
 		}
 
+		normalizeSuggestions(sgs)
 		anchored := AnchorSuggestions(sgs, c.L2Files)
 		select {
 		case <-ctx.Done():
