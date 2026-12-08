@@ -59,13 +59,14 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 		return nil, fmt.Errorf("suggestions: render template: %w", err)
 	}
 
-	chunks, err := p.Stream(ctx, llm.Request{
+	req := llm.Request{
 		System:      suggestionsSystemByLocale[s.Locale],
 		User:        buf.String(),
 		Model:       s.Model,
 		Temperature: s.Temperature,
-		JSONSchema:  &llm.Schema{Name: "suggestions"}, // 触发 provider 的 json_object 模式
-	})
+		JSONSchema:  &llm.Schema{Name: "suggestions"}, // Switches the provider to json_object mode.
+	}
+	chunks, err := p.Stream(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("suggestions: stream: %w", err)
 	}
@@ -79,7 +80,7 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return
 		}
-		sgs, err := parseSuggestions(raw)
+		sgs, err := parseOrRepair(ctx, p, "suggestions", s.Locale, req, raw, parseSuggestions)
 		if err != nil {
 			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return

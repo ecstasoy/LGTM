@@ -1,13 +1,72 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
+	"github.com/ecstasoy/LGTM/backend/internal/i18n"
 	"github.com/ecstasoy/LGTM/backend/internal/llm"
 )
+
+// repairPromptByLocale asks the model to answer again as bare JSON; %s is the parse error of its previous answer.
+var repairPromptByLocale = map[i18n.Locale]string{
+	i18n.ZH: "上一条回复无法解析为要求的 JSON（%s）。请重新回答，只输出符合上面格式要求的合法 JSON，不要 Markdown 代码块，也不要任何其他文字。",
+	i18n.EN: "Your previous reply could not be parsed as the required JSON (%s). Answer again with only valid JSON in the format specified above: no Markdown code fence and no other text.",
+}
+
+// parseOrRepair parses raw and, if that fails, re-asks the model exactly once and parses its new answer the same way.
+// A failed retry returns the retry's error; one log line per retry records the stage and whether it recovered.
+func parseOrRepair[T any](ctx context.Context, p llm.Provider, stage string, locale i18n.Locale, req llm.Request, raw string, parse func(string) (T, error)) (T, error) {
+	v, err := parse(raw)
+	if err == nil {
+		return v, nil
+	}
+	fixed, retryErr := askRepair(ctx, p, locale, req, raw, err)
+	if retryErr != nil {
+		retryErr = fmt.Errorf("%w; repair request: %v", err, retryErr)
+	} else {
+		v, retryErr = parse(fixed)
+	}
+	attrs := []any{"stage", stage, "recovered", retryErr == nil, "parse_err", err}
+	if retryErr != nil {
+		attrs = append(attrs, "retry_err", retryErr)
+	}
+	slog.Warn("review: stage output was not valid JSON, re-asked the model once", attrs...)
+	return v, retryErr
+}
+
+// askRepair re-sends req's conversation plus the unparsable answer and its parse error, keeping model, temperature and JSON mode.
+func askRepair(ctx context.Context, p llm.Provider, locale i18n.Locale, req llm.Request, raw string, parseErr error) (string, error) {
+	msgs := append([]llm.Message(nil), req.Messages...)
+	if len(msgs) == 0 {
+		if req.System != "" {
+			msgs = append(msgs, llm.Message{Role: "system", Content: req.System})
+		}
+		if req.User != "" {
+			msgs = append(msgs, llm.Message{Role: "user", Content: req.User})
+		}
+	}
+	if strings.TrimSpace(raw) != "" {
+		msgs = append(msgs, llm.Message{Role: "assistant", Content: raw})
+	}
+	prompt, ok := repairPromptByLocale[locale]
+	if !ok {
+		prompt = repairPromptByLocale[i18n.EN]
+	}
+	msgs = append(msgs, llm.Message{Role: "user", Content: fmt.Sprintf(prompt, parseErr)})
+
+	retry := req
+	retry.System, retry.User, retry.Messages = "", "", msgs
+	chunks, err := p.Stream(ctx, retry)
+	if err != nil {
+		return "", err
+	}
+	return collectText(chunks)
+}
 
 // collectText concatenates a stream's text chunks up to Done and returns the first chunk error.
 func collectText(chunks <-chan llm.Chunk) (string, error) {

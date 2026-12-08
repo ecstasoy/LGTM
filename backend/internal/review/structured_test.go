@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 // seqProvider answers the n-th Stream call with replies[n] verbatim and records every request.
 type seqProvider struct {
 	replies []string
+	errs    []error // errs[n], when non-nil, fails the n-th Stream call synchronously
 
 	mu   sync.Mutex
 	reqs []llm.Request
@@ -24,6 +26,9 @@ func (p *seqProvider) Stream(ctx context.Context, req llm.Request) (<-chan llm.C
 	n := len(p.reqs)
 	p.reqs = append(p.reqs, req)
 	p.mu.Unlock()
+	if n < len(p.errs) && p.errs[n] != nil {
+		return nil, p.errs[n]
+	}
 
 	ch := make(chan llm.Chunk, 2)
 	if n < len(p.replies) {
@@ -123,5 +128,159 @@ func TestRisksStage_Run_ProseAroundFencedJSON(t *testing.T) {
 	}
 	if !strings.Contains(risks[0].Reason, "nil deref") {
 		t.Errorf("reason = %q", risks[0].Reason)
+	}
+}
+
+func TestRisksStage_Run_RepairRecovers(t *testing.T) {
+	p := &seqProvider{replies: []string{"not json at all", validRisksJSON}}
+
+	ch, err := RisksStage{Locale: i18n.EN, Model: "m", Temperature: 0.2}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	risks, errMsg, doneSeen := drainRisks(t, ch)
+	if errMsg != "" {
+		t.Fatalf("unexpected error: %s", errMsg)
+	}
+	if !doneSeen || len(risks) != 1 || risks[0].File != "main.go" {
+		t.Fatalf("risks = %+v done=%v, want the repaired risk and done", risks, doneSeen)
+	}
+	if n := p.calls(); n != 2 {
+		t.Fatalf("LLM calls = %d, want exactly 2 (one repair)", n)
+	}
+
+	first, retry := p.request(0), p.request(1)
+	if retry.JSONSchema == nil || retry.Model != "m" || retry.Temperature != 0.2 {
+		t.Errorf("retry lost JSON mode, model or temperature: %+v", retry)
+	}
+	msgs := retry.Messages
+	if len(msgs) != 4 {
+		t.Fatalf("retry messages = %d, want system, user, assistant, user", len(msgs))
+	}
+	if msgs[0].Role != "system" || msgs[0].Content != first.System {
+		t.Errorf("msgs[0] = %+v, want the original system prompt", msgs[0])
+	}
+	if msgs[1].Role != "user" || msgs[1].Content != first.User {
+		t.Errorf("msgs[1] should be the original user prompt")
+	}
+	if msgs[2].Role != "assistant" || msgs[2].Content != "not json at all" {
+		t.Errorf("msgs[2] = %+v, want the raw first answer", msgs[2])
+	}
+	if msgs[3].Role != "user" || !strings.Contains(msgs[3].Content, "invalid character") || !strings.Contains(msgs[3].Content, "JSON") {
+		t.Errorf("msgs[3] = %q, want a repair request quoting the parse error", msgs[3].Content)
+	}
+}
+
+func TestSuggestionsStage_Run_RepairRecovers(t *testing.T) {
+	p := &seqProvider{replies: []string{`{"suggestions":[{"file":"util.go",`, validSuggestionsJSON}}
+
+	ch, err := SuggestionsStage{Locale: i18n.ZH}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	sgs, errMsg, doneSeen := drainSuggestions(t, ch)
+	if errMsg != "" {
+		t.Fatalf("unexpected error: %s", errMsg)
+	}
+	if !doneSeen || len(sgs) != 1 {
+		t.Fatalf("suggestions = %+v done=%v, want the repaired suggestion and done", sgs, doneSeen)
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want exactly 2 (one repair)", n)
+	}
+}
+
+// TestSuggestionsStage_Run_MissingArrayRepairs treats a well-formed answer without the required array as a shape error worth one retry.
+func TestSuggestionsStage_Run_MissingArrayRepairs(t *testing.T) {
+	p := &seqProvider{replies: []string{`{}`, validSuggestionsJSON}}
+
+	ch, err := SuggestionsStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	sgs, errMsg, _ := drainSuggestions(t, ch)
+	if errMsg != "" || len(sgs) != 1 {
+		t.Fatalf("suggestions = %+v err=%q, want one repaired suggestion", sgs, errMsg)
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want 2", n)
+	}
+}
+
+// TestRisksStage_Run_RepairSkipsEmptyAnswer never sends an empty assistant message, which chat APIs reject.
+func TestRisksStage_Run_RepairSkipsEmptyAnswer(t *testing.T) {
+	p := &seqProvider{replies: []string{"", validRisksJSON}}
+
+	ch, err := RisksStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, errMsg, _ := drainRisks(t, ch); errMsg != "" {
+		t.Fatalf("unexpected error: %s", errMsg)
+	}
+	if n := p.calls(); n != 2 {
+		t.Fatalf("LLM calls = %d, want 2", n)
+	}
+	for _, m := range p.request(1).Messages {
+		if m.Role == "assistant" {
+			t.Errorf("retry carries an assistant message for an empty answer: %+v", m)
+		}
+	}
+}
+
+func TestRisksStage_Run_RepairFailsAfterOneRetry(t *testing.T) {
+	p := &seqProvider{replies: []string{"nope", "still nope", validRisksJSON}}
+
+	ch, err := RisksStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, errMsg, doneSeen := drainRisks(t, ch)
+	if !strings.Contains(errMsg, "parse risks JSON") {
+		t.Errorf("error = %q, want a parse risks JSON error", errMsg)
+	}
+	if doneSeen {
+		t.Error("a failed repair must not emit done")
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want exactly 2 (one retry, no more)", n)
+	}
+}
+
+func TestSuggestionsStage_Run_RepairFailsAfterOneRetry(t *testing.T) {
+	p := &seqProvider{replies: []string{"nope", `{"other":[]}`, validSuggestionsJSON}}
+
+	ch, err := SuggestionsStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, errMsg, doneSeen := drainSuggestions(t, ch)
+	if !strings.Contains(errMsg, "missing suggestions array") {
+		t.Errorf("error = %q, want the second answer's parse error", errMsg)
+	}
+	if doneSeen {
+		t.Error("a failed repair must not emit done")
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want exactly 2 (one retry, no more)", n)
+	}
+}
+
+func TestRisksStage_Run_RepairRequestFails(t *testing.T) {
+	p := &seqProvider{replies: []string{"nope"}, errs: []error{nil, errors.New("connection reset")}}
+
+	ch, err := RisksStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, errMsg, doneSeen := drainRisks(t, ch)
+	if !strings.Contains(errMsg, "parse risks JSON") || !strings.Contains(errMsg, "connection reset") {
+		t.Errorf("error = %q, want the parse error plus the repair failure", errMsg)
+	}
+	if doneSeen {
+		t.Error("a failed repair must not emit done")
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want 2", n)
 	}
 }
