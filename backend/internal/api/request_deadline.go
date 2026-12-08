@@ -30,7 +30,7 @@ func beginReview(c *gin.Context, d Deps) (context.Context, func()) {
 	c.Writer = w
 	w.fail(w.controller().SetWriteDeadline(time.Time{}))
 	return ctx, func() {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if !w.terminal && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			if c.Writer.Header().Get("Content-Type") == "text/event-stream" {
 				writeSSE(c.Writer, "error", gin.H{"message": ctx.Err().Error()})
 				writeSSE(c.Writer, "done", gin.H{})
@@ -46,9 +46,10 @@ func beginReview(c *gin.Context, d Deps) (context.Context, func()) {
 // streamWriter keeps Gin bookkeeping while bypassing its error-discarding Flush.
 type streamWriter struct {
 	gin.ResponseWriter
-	cancel  context.CancelFunc
-	timeout time.Duration
-	err     error
+	cancel   context.CancelFunc
+	timeout  time.Duration
+	err      error
+	terminal bool
 }
 
 func (w *streamWriter) controller() *http.ResponseController {
@@ -105,3 +106,5 @@ func (w *streamWriter) Flush() {
 	w.fail(w.controller().Flush())
 	w.after()
 }
+
+func (w *streamWriter) markTerminal() { w.terminal = true }

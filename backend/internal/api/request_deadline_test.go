@@ -261,3 +261,53 @@ func TestReviewRetainsEarlierCallerDeadline(t *testing.T) {
 		t.Fatal("caller cancellation lost")
 	}
 }
+
+func TestReviewFinishDoesNotDuplicateTerminalFrames(t *testing.T) {
+	for _, mode := range []string{"success", "error", "stage"} {
+		t.Run(mode, func(t *testing.T) {
+			r := gin.New()
+			r.GET("/", func(c *gin.Context) {
+				ctx, finish := beginReview(c, Deps{reviewTimeout: 20 * time.Millisecond})
+				defer finish()
+				c.Header("Content-Type", "text/event-stream")
+				if mode == "error" {
+					writeSSE(c.Writer, "error", gin.H{"message": "context failed"})
+				}
+				if mode == "stage" {
+					writeSSERaw(c.Writer, "done", json.RawMessage(`{"stage":"summary"}`))
+				} else {
+					writeSSE(c.Writer, "done", gin.H{})
+				}
+				c.Writer.Flush()
+				<-ctx.Done()
+			})
+			s := httptest.NewServer(r)
+			defer s.Close()
+			resp, err := s.Client().Get(s.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var terminal, errors int
+			for _, frame := range parseSSE(string(body)) {
+				if frame.Type == "done" && frame.Data == "{}" {
+					terminal++
+				}
+				if frame.Type == "error" {
+					errors++
+				}
+			}
+			wantErrors := 1
+			if mode == "success" {
+				wantErrors = 0
+			}
+			if terminal != 1 || errors != wantErrors {
+				t.Fatalf("terminal=%d errors=%d: %s", terminal, errors, body)
+			}
+		})
+	}
+}

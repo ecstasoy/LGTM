@@ -593,7 +593,7 @@ func forwardStage(ctx context.Context, c prctx.Context, p llm.Provider, s review
 // writeSSE writes a frame from outside c.Stream (used for the first pr meta frame); the caller is responsible for Flush.
 func writeSSE(w http.ResponseWriter, eventType string, data any) {
 	raw, _ := json.Marshal(data)
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, raw)
+	writeSSERaw(w, eventType, raw)
 }
 
 // writeSSERaw is for use inside c.Stream; payload is already a json.RawMessage, which avoids marshalling twice.
@@ -601,5 +601,16 @@ func writeSSE(w http.ResponseWriter, eventType string, data any) {
 // Invariant: data must be single-line JSON (no literal newlines); do not pretty-print,
 // as embedded newlines would break SSE framing (each data: line must be a complete field).
 func writeSSERaw(w io.Writer, eventType string, data json.RawMessage) {
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, data)
+	_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, data)
+	if err == nil && eventType == "done" {
+		var payload struct {
+			Stage string `json:"stage"`
+		}
+		// A stage-level done does not terminate the overall review stream.
+		if json.Unmarshal(data, &payload) == nil && payload.Stage == "" {
+			if terminal, ok := w.(interface{ markTerminal() }); ok {
+				terminal.markTerminal()
+			}
+		}
+	}
 }
