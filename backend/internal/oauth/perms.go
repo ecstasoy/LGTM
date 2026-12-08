@@ -53,11 +53,11 @@ type permResponse struct {
 // 用户对该 repo 没访问权时 GitHub 返 404 → 退化成 PermNone（不视为错误）
 // 其它非 200 才返 err；这样 caller 直接判 .CanComment() 即可
 func (c *Client) GetRepoPermission(ctx context.Context, accessToken, owner, repo, username string) (RepoPermission, error) {
-	url, err := repoURL(owner, repo, "collaborators", username, "permission")
+	endpoint, err := repoURL(owner, repo, "collaborators", username, "permission")
 	if err != nil {
 		return PermNone, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return PermNone, fmt.Errorf("oauth: build perm req: %w", err)
 	}

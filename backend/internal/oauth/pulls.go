@@ -11,11 +11,11 @@ import (
 
 // GetPullHeadSHA returns the PR's current head commit, so a finished review can tell whether it is already stale.
 func (c *Client) GetPullHeadSHA(ctx context.Context, accessToken, owner, repo string, number int) (string, error) {
-	url, err := repoURL(owner, repo, "pulls", strconv.Itoa(number))
+	endpoint, err := repoURL(owner, repo, "pulls", strconv.Itoa(number))
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", fmt.Errorf("oauth: build pull req: %w", err)
 	}

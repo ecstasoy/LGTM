@@ -51,11 +51,11 @@ func (c *Client) PostPRReview(
 		"comments":  inline,
 	}
 	raw, _ := json.Marshal(payload)
-	url, err := repoURL(owner, repo, "pulls", strconv.Itoa(prNumber), "reviews")
+	endpoint, err := repoURL(owner, repo, "pulls", strconv.Itoa(prNumber), "reviews")
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("oauth: build review req: %w", err)
 	}
