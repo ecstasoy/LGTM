@@ -54,6 +54,9 @@ COPY --chown=app:app docs /app/src/docs
 COPY --chown=app:app backend/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
+# Fresh Docker volumes inherit app ownership; existing volumes retain their own permissions.
+RUN mkdir -p /data && chown app:app /data
+
 USER app
 
 # Volume：SQLite 评审历史 + RAG 索引都挂这里（重启不丢）

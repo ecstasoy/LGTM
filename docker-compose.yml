@@ -19,12 +19,13 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.deepseek.com}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      SQLITE_PATH: /app/data/reviews.db
+      SQLITE_PATH: /data/reviews.db
+      RAG_DB_PATH: /data/rag.db
       # Uncomment to mirror production (Postgres store + Redis cache):
       # POSTGRES_URL: postgres://lgtm:lgtm@postgres:5432/lgtm?sslmode=disable
       # REDIS_URL: redis://redis:6379/0
     volumes:
-      - backend-data:/app/data
+      - backend-data:/data
     restart: unless-stopped
 
   frontend:
