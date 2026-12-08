@@ -138,6 +138,8 @@ func fetchForCaller(ctx context.Context, d Deps, sess *session.Session, url stri
 // once past those it switches to text/event-stream and pushes one frame per stage event.
 func PostReview(d Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ctx, finish := beginReview(c, d)
+		defer finish()
 		// no login gate: anonymous callers may review public PRs only (see fetchForCaller)
 		// a logged-in user's review is owned by them (per-user history + delete); an anonymous one is stored as a public record
 		var (
@@ -193,8 +195,6 @@ func PostReview(d Deps) gin.HandlerFunc {
 			}
 		}
 
-		ctx := c.Request.Context()
-
 		pr, err := fetchForCaller(ctx, d, sess, url)
 		if err != nil {
 			switch {
@@ -245,6 +245,9 @@ func PostReview(d Deps) gin.HandlerFunc {
 				} else if p.Risks == nil || p.Suggestions == nil || !json.Valid(p.Risks) || !json.Valid(p.Suggestions) {
 					slog.Warn("cached payload incomplete/invalid; falling through to stages", "id", rec.ID)
 				} else {
+					if ctx.Err() != nil {
+						return
+					}
 					replayCached(c.Writer, p)
 					return
 				}
@@ -292,14 +295,20 @@ func PostReview(d Deps) gin.HandlerFunc {
 			case <-ctx.Done():
 				return false
 			case ev, ok := <-merged:
+				if ctx.Err() != nil {
+					return false
+				}
 				if !ok {
 					if useCache && d.Store != nil && !stageErrObserved && risksData != nil && suggestionsData != nil {
-						if id := persistReview(d.Store, pr, summaryBuf.String(), risksData, suggestionsData, budget, "manual", creatorLogin, string(locale)); id != "" {
+						if id := persistReview(ctx, d.Store, pr, summaryBuf.String(), risksData, suggestionsData, budget, "manual", creatorLogin, string(locale)); id != "" {
 							// lets the streaming page enable the 💬 comment / ✅ commit / SteerComposer follow-up buttons once it has the ULID
 							// (without this frame the frontend can only wait for the user to go back and click the list entry)
 							raw, _ := json.Marshal(map[string]string{"id": id})
 							writeSSERaw(w, "review_id", raw)
 						}
+					}
+					if ctx.Err() != nil {
+						return false
 					}
 					writeSSERaw(w, "done", json.RawMessage(`{}`))
 					return false
@@ -380,14 +389,14 @@ func prMetaPayload(pr gh.PullRequest, sourceURL string) map[string]any {
 }
 
 // persistReview serializes this review into the store; a write failure is only logged and does not affect the response.
-// It uses context.Background() to decouple from the request lifecycle: the client may already be gone when the write happens.
+// Persistence shares the review deadline and caller cancellation.
 // Returns the ID so the caller can emit the SSE review_id frame (with the ULID the streaming page enables the adopt button / SteerComposer / agent follow-up)
 // source marks what triggered the review: "manual" (user pasted a URL) / "webhook" (GitHub pushed a PR and it was auto-reviewed)
 // createdByLogin is the GitHub login (manual = the logged-in user, or "" when anonymous; webhook = the PR author, always non-empty)
 // anonymous records (UserID=nil) stay reachable by ID URL and still hit the cache, but are hidden from ListReviews so they do not pollute history
 // locale is the review's output language; the caller must have already normalized it (resolveLocale / effectiveDefaultLocale)
 // since store.Put writes it verbatim into the cache key with no value-domain validation of its own.
-func persistReview(s store.Store, pr gh.PullRequest, summary string, risks, suggestions json.RawMessage, budget *budgetReportPayload, source string, createdByLogin string, locale string) string {
+func persistReview(ctx context.Context, s store.Store, pr gh.PullRequest, summary string, risks, suggestions json.RawMessage, budget *budgetReportPayload, source string, createdByLogin string, locale string) string {
 	if source == "" {
 		source = "manual"
 	}
@@ -430,7 +439,10 @@ func persistReview(s store.Store, pr gh.PullRequest, summary string, risks, sugg
 	if createdByLogin != "" {
 		rec.UserID = &createdByLogin
 	}
-	if err := s.Put(context.Background(), rec); err != nil {
+	if ctx.Err() != nil {
+		return ""
+	}
+	if err := s.Put(ctx, rec); err != nil {
 		slog.Error("cache put", "err", err, "owner", pr.Owner, "repo", pr.Repo, "pr", pr.Number)
 		return ""
 	}

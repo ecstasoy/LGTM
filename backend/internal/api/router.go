@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/gin-gonic/gin"
+	"time"
 
 	"github.com/ecstasoy/LGTM/backend/internal/api/middleware"
 	"github.com/ecstasoy/LGTM/backend/internal/config"
@@ -26,6 +27,8 @@ import (
 // OAuthClient + Sessions may be nil (with OAuth unconfigured, /api/auth/* returns 503)
 // Memory may be nil (disables agent follow-up session memory); worth having in production for better multi-turn follow-ups
 type Deps struct {
+	reviewTimeout   time.Duration
+	sseWriteTimeout time.Duration
 	// PublicBaseURL is the web app origin that bot comments link to; empty means config.DefaultPublicBaseURL.
 	PublicBaseURL string
 	// Fetcher reads with the shared server token; it must never surface a private PR to a caller.
@@ -73,6 +76,7 @@ func Register(r *gin.Engine, d Deps) {
 
 func registerRoutes(r *gin.Engine, d Deps, webhookSecret string) {
 	g := r.Group("/api")
+	g.Use(middleware.BodyLimit())
 	g.Use(middleware.AuthCtx(d.Sessions))
 
 	expensive := middleware.RateLimit(d.Cache, middleware.ExpensiveDefault)

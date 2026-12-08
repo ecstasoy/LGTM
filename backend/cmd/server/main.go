@@ -112,7 +112,7 @@ func main() {
 	api.RegisterWithSecret(r, deps, cfg.GithubAppWebhookSec)
 
 	addr := fmt.Sprintf(":%d", cfg.Port)
-	srv := &http.Server{Addr: addr, Handler: r}
+	srv := newHTTPServer(addr, r)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
