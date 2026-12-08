@@ -21,6 +21,7 @@ func TestNormalizeRisks(t *testing.T) {
 		severity, category string
 		confidence         float32
 	}{
+		// Case, spacing and range fixes; only real replacements are counted below.
 		{"high", "security", 0.5},
 		{"medium", "perf", 1},
 		{"low", "other", 0},

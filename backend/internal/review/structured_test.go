@@ -16,6 +16,7 @@ import (
 type seqProvider struct {
 	replies []string
 	errs    []error // errs[n], when non-nil, fails the n-th Stream call synchronously
+	midErrs []error // midErrs[n], when non-nil, is sent as a chunk error after the n-th reply text
 
 	mu   sync.Mutex
 	reqs []llm.Request
@@ -30,9 +31,12 @@ func (p *seqProvider) Stream(ctx context.Context, req llm.Request) (<-chan llm.C
 		return nil, p.errs[n]
 	}
 
-	ch := make(chan llm.Chunk, 2)
+	ch := make(chan llm.Chunk, 3)
 	if n < len(p.replies) {
 		ch <- llm.Chunk{Text: p.replies[n]}
+	}
+	if n < len(p.midErrs) && p.midErrs[n] != nil {
+		ch <- llm.Chunk{Err: p.midErrs[n]}
 	}
 	ch <- llm.Chunk{Done: true}
 	close(ch)
@@ -276,6 +280,25 @@ func TestRisksStage_Run_RepairRequestFails(t *testing.T) {
 	_, errMsg, doneSeen := drainRisks(t, ch)
 	if !strings.Contains(errMsg, "parse risks JSON") || !strings.Contains(errMsg, "connection reset") {
 		t.Errorf("error = %q, want the parse error plus the repair failure", errMsg)
+	}
+	if doneSeen {
+		t.Error("a failed repair must not emit done")
+	}
+	if n := p.calls(); n != 2 {
+		t.Errorf("LLM calls = %d, want 2", n)
+	}
+}
+
+func TestSuggestionsStage_Run_RepairStreamErrorsMidway(t *testing.T) {
+	p := &seqProvider{replies: []string{"nope", `{"suggestions":[`}, midErrs: []error{nil, errors.New("stream reset")}}
+
+	ch, err := SuggestionsStage{Locale: i18n.EN}.Run(context.Background(), prctx.Context{L1Meta: "test"}, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, errMsg, doneSeen := drainSuggestions(t, ch)
+	if !strings.Contains(errMsg, "parse suggestions JSON") || !strings.Contains(errMsg, "stream reset") {
+		t.Errorf("error = %q, want the parse error plus the repair stream error", errMsg)
 	}
 	if doneSeen {
 		t.Error("a failed repair must not emit done")
