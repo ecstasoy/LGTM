@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -62,42 +61,21 @@ func (s RisksStage) Run(ctx context.Context, c prctx.Context, p llm.Provider) (<
 	go func() {
 		defer close(events)
 
-		// 先把所有 chunk 拼成完整 JSON 文本
-		var raw strings.Builder
-		for chunk := range chunks {
-			if chunk.Err != nil {
-				emit(events, "error", map[string]string{"stage": "risks", "message": chunk.Err.Error()})
-				return
-			}
-			if chunk.Done {
-				break
-			}
-			raw.WriteString(chunk.Text)
-		}
-
-		// 解析 JSON {"risks":[...]}
-		var parsed struct {
-			Risks *[]Risk `json:"risks"`
-		}
-		if err := json.Unmarshal([]byte(raw.String()), &parsed); err != nil {
-			emit(events, "error", map[string]string{
-				"stage":   "risks",
-				"message": fmt.Sprintf("parse risks JSON: %v", err),
-			})
+		raw, err := collectText(chunks)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "risks", "message": err.Error()})
 			return
 		}
-		if parsed.Risks == nil {
-			emit(events, "error", map[string]string{
-				"stage":   "risks",
-				"message": "parse risks JSON: missing risks array",
-			})
+		risks, err := parseRisks(raw)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "risks", "message": err.Error()})
 			return
 		}
 
 		select {
 		case <-ctx.Done():
 			return
-		case events <- buildEvent("risks_done", *parsed.Risks):
+		case events <- buildEvent("risks_done", risks):
 		}
 		emit(events, "done", map[string]string{"stage": "risks"})
 	}()

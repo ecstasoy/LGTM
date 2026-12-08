@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -75,39 +74,18 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 	go func() {
 		defer close(events)
 
-		// 拼成完整 JSON
-		var raw strings.Builder
-		for chunk := range chunks {
-			if chunk.Err != nil {
-				emit(events, "error", map[string]string{"stage": "suggestions", "message": chunk.Err.Error()})
-				return
-			}
-			if chunk.Done {
-				break
-			}
-			raw.WriteString(chunk.Text)
-		}
-
-		// 解析 {"suggestions":[...]}；用指针区分 missing vs []
-		var parsed struct {
-			Suggestions *[]Suggestion `json:"suggestions"`
-		}
-		if err := json.Unmarshal([]byte(raw.String()), &parsed); err != nil {
-			emit(events, "error", map[string]string{
-				"stage":   "suggestions",
-				"message": fmt.Sprintf("parse suggestions JSON: %v", err),
-			})
+		raw, err := collectText(chunks)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return
 		}
-		if parsed.Suggestions == nil {
-			emit(events, "error", map[string]string{
-				"stage":   "suggestions",
-				"message": "parse suggestions JSON: missing suggestions array",
-			})
+		sgs, err := parseSuggestions(raw)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return
 		}
 
-		anchored := AnchorSuggestions(*parsed.Suggestions, c.L2Files)
+		anchored := AnchorSuggestions(sgs, c.L2Files)
 		select {
 		case <-ctx.Done():
 			return
