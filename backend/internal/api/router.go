@@ -1,8 +1,9 @@
 package api
 
 import (
-	"github.com/gin-gonic/gin"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/ecstasoy/LGTM/backend/internal/api/middleware"
 	"github.com/ecstasoy/LGTM/backend/internal/config"
