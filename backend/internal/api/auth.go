@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,16 +25,27 @@ const (
 	stateCookieTTL = 5 * time.Minute
 )
 
-// safeRedirectPath blocks open redirects: relative paths only
-// "https://evil.com" → "/"; "/review/abc" → returned as-is
+// safeRedirectPath returns next only if it is a same-origin absolute path, else "/".
+// "/review/abc?tab=risks" is kept; "//evil.com", "/\evil.com" and "https://evil.com" become "/".
 func safeRedirectPath(next string) string {
-	if next == "" {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || hasUnsafePathByte(next) {
 		return "/"
 	}
-	if strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") {
-		return next
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || hasUnsafePathByte(u.Path) {
+		return "/"
 	}
-	return "/"
+	return next
+}
+
+// hasUnsafePathByte reports a backslash (browsers read it as "/") or an ASCII control character.
+func hasUnsafePathByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if b := s[i]; b == '\\' || b < 0x20 || b == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // AuthLogin GET /api/auth/github/login?next=/path

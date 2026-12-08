@@ -301,3 +301,29 @@ func (r rewriteHost) RoundTrip(req *http.Request) (*http.Response, error) {
 	req.URL.Host = u.Host
 	return http.DefaultTransport.RoundTrip(req)
 }
+
+func TestSafeRedirectPath(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"", "/"},
+		{"/", "/"},
+		{"/review/abc", "/review/abc"},
+		{"/review/abc?tab=risks#x", "/review/abc?tab=risks#x"},
+		{"//evil.com", "/"},
+		{"/\\evil.com", "/"},
+		{"/\\/evil.com", "/"},
+		{"https://evil.com", "/"},
+		{"javascript:alert(1)", "/"},
+		{"/ok\tx", "/"},
+		{"/ok%00", "/"},
+		{"/ok%5Cx", "/"},
+		{"/ok\x7f", "/"},
+		{"\x00/", "/"},
+	}
+	for _, c := range cases {
+		if got := safeRedirectPath(c.in); got != c.want {
+			t.Errorf("safeRedirectPath(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
