@@ -16,6 +16,8 @@ type Cache interface {
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 	// Incr atomically increments from zero and sets a positive TTL only on creation.
 	Incr(ctx context.Context, key string, ttl time.Duration) (int64, error)
+	// PrependJSON atomically prepends a JSON element, retains at most limit entries, and refreshes TTL.
+	PrependJSON(ctx context.Context, key string, value []byte, limit int, ttl time.Duration) error
 	// Delete removes a key immediately.
 	Delete(ctx context.Context, key string) error
 }
