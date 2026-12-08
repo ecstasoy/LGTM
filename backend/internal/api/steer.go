@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -321,6 +323,14 @@ func PostSteer(d Deps) gin.HandlerFunc {
 
 			result, err := a.Run(ctx, llm.Request{Messages: msgs})
 			if ctx.Err() != nil {
+				return
+			}
+			var timeout net.Error
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+				(errors.As(err, &timeout) && timeout.Timeout()) {
+				writeSSE(c.Writer, "error", map[string]string{"stage": "agent", "message": err.Error()})
+				writeSSE(c.Writer, "done", map[string]any{})
+				c.Writer.Flush()
 				return
 			}
 			if err != nil {

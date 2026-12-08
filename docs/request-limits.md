@@ -7,7 +7,10 @@ accepts at most **25 MiB (26,214,400 bytes)**; every other API route accepts at 
 are bounded with http.MaxBytesReader. A valid JSON prefix followed by excessive
 trailing bytes still returns **413**. In-limit malformed JSON and invalid webhook
 signatures keep their existing error responses. The webhook handler also enforces
-its limit when mounted directly.
+its limit when mounted directly. Rejected HTTP/1 uploads close the connection and
+expire its read deadline so an unfinished chunked body cannot delay the 413 while
+the server tries to drain it. Valid, fully consumed bodies keep normal keep-alive
+behavior; HTTP/2 rejection is scoped to the request stream.
 
 ## Server and streaming responses
 
@@ -33,7 +36,10 @@ context construction, model stages, and persistence. Earlier caller deadlines
 and cancellation win. A deadline produces an error frame and terminal done frame
 when the stream is still writable (or an HTTP error before streaming starts).
 Canceled reviews are not persisted as completed results; persistence uses the
-same context. The existing five-minute webhook review deadline remains in place.
+same context. Upstream timeout or cancellation also terminates an agent follow-up
+with error/done frames even if some text already streamed; that partial answer is
+not marked complete or appended to conversation memory. The existing five-minute
+webhook review deadline remains in place.
 
 ## Upstream calls
 
@@ -49,7 +55,11 @@ LLM body-idle timing begins when headers arrive, including the wait for the firs
 body byte. Every incoming byte refreshes it, including partial SSE lines and
 comments. It is not a 60-second total-stream cap. Transient connection failures
 and retryable HTTP statuses retain the three-attempt policy; streams are never
-retried after output begins. Bodies and timers are closed/stopped at termination.
+retried after output begins. Once connected, the byte-idle cancellation cause also
+reaches the parser and output queue, so a paused consumer or buffered DONE cannot
+hide an expired stream. A failed connection attempt has its own cancellation
+scope and cannot cancel a later successful retry. Bodies and timers are
+closed/stopped at termination.
 
 Embedding inputs are split into batches of at most 2048. Each batch receives its
 own deadline, including JSON response reads. A failed batch returns an error
