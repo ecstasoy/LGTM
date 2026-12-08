@@ -56,7 +56,7 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Chunk,
 	if client == nil {
 		client = defaultStreamingClient
 	}
-	resp, err := p.connect(ctx, client, body)
+	resp, streamCtx, err := p.connect(ctx, client, body)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -66,11 +66,12 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Chunk,
 	go func() {
 		defer cancel()
 		defer close(ch)
+		defer resp.Body.Close()
 		// Keep terminal errors observable when our own deadline fires but the caller is alive.
-		scanSSE(ctx, resp.Body, ch)
-		if ctx.Err() != nil {
+		scanSSE(streamCtx, resp.Body, ch)
+		if streamCtx.Err() != nil {
 			if parent.Err() == nil {
-				terminal := Chunk{Err: ctx.Err()}
+				terminal := Chunk{Err: context.Cause(streamCtx)}
 				select {
 				case ch <- terminal:
 				default:
@@ -112,14 +113,14 @@ const (
 )
 
 // connect posts the request until it gets a 200, retrying transient statuses; a stream that has started is never retried.
-func (p *OpenAIProvider) connect(ctx context.Context, client *http.Client, body []byte) (*http.Response, error) {
+func (p *OpenAIProvider) connect(ctx context.Context, client *http.Client, body []byte) (*http.Response, context.Context, error) {
 	endpoint := strings.TrimRight(p.BaseURL, "/") + "/v1/chat/completions"
 	for attempt := 1; ; attempt++ {
-		attemptCtx, attemptCancel := context.WithCancel(ctx)
+		attemptCtx, attemptCancel := context.WithCancelCause(ctx)
 		httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
-			attemptCancel()
-			return nil, err
+			attemptCancel(nil)
+			return nil, nil, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Authorization", "Bearer "+p.APIKey)
@@ -127,15 +128,15 @@ func (p *OpenAIProvider) connect(ctx context.Context, client *http.Client, body 
 
 		resp, err := client.Do(httpReq)
 		if err != nil {
-			attemptCancel()
+			attemptCancel(nil)
 			if ctx.Err() != nil || attempt == maxAttempts {
 				if attempt > 1 {
-					return nil, fmt.Errorf("post chat completions after %d attempts: %w", attempt, err)
+					return nil, nil, fmt.Errorf("post chat completions after %d attempts: %w", attempt, err)
 				}
-				return nil, fmt.Errorf("post chat completions: %w", err)
+				return nil, nil, fmt.Errorf("post chat completions: %w", err)
 			}
 			if err := p.sleep(ctx, retryDelay(attempt, "")); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
@@ -145,21 +146,21 @@ func (p *OpenAIProvider) connect(ctx context.Context, client *http.Client, body 
 		}
 		resp.Body = newIdleBody(attemptCtx, resp.Body, idle, attemptCancel)
 		if resp.StatusCode == http.StatusOK {
-			return resp, nil
+			return resp, attemptCtx, nil
 		}
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if readErr != nil && (ctx.Err() != nil || !retryableStatus(resp.StatusCode) || attempt == maxAttempts) {
-			return nil, fmt.Errorf("read chat completions error after %d attempts: %w", attempt, readErr)
+			return nil, nil, fmt.Errorf("read chat completions error after %d attempts: %w", attempt, readErr)
 		}
 		if !retryableStatus(resp.StatusCode) || attempt == maxAttempts {
 			if attempt > 1 {
-				return nil, fmt.Errorf("chat completions: status %d after %d attempts: %s", resp.StatusCode, attempt, string(b))
+				return nil, nil, fmt.Errorf("chat completions: status %d after %d attempts: %s", resp.StatusCode, attempt, string(b))
 			}
-			return nil, fmt.Errorf("chat completions: status %d: %s", resp.StatusCode, string(b))
+			return nil, nil, fmt.Errorf("chat completions: status %d: %s", resp.StatusCode, string(b))
 		}
 		if err := p.sleep(ctx, retryDelay(attempt, resp.Header.Get("Retry-After"))); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 }
@@ -204,13 +205,12 @@ func (p *OpenAIProvider) sleep(ctx context.Context, d time.Duration) error {
 // each index accumulates id/name/arguments, and on finish_reason="tool_calls" or [DONE]
 // they are emitted as one complete ToolCall list, never incrementally, so nothing downstream parses half a JSON.
 func streamSSE(ctx context.Context, body io.ReadCloser, ch chan<- Chunk) {
+	defer body.Close()
 	defer close(ch)
 	scanSSE(ctx, body, ch)
 }
 
 func scanSSE(ctx context.Context, body io.ReadCloser, ch chan<- Chunk) {
-	defer body.Close()
-
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 
@@ -224,6 +224,9 @@ func scanSSE(ctx context.Context, body io.ReadCloser, ch chan<- Chunk) {
 	var sawToolCalls bool
 
 	flushToolCalls := func() {
+		if ctx.Err() != nil {
+			return
+		}
 		if !sawToolCalls || len(partials) == 0 {
 			return
 		}
@@ -250,6 +253,9 @@ func scanSSE(ctx context.Context, body io.ReadCloser, ch chan<- Chunk) {
 	}
 
 	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return
+		}
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -260,6 +266,9 @@ func scanSSE(ctx context.Context, body io.ReadCloser, ch chan<- Chunk) {
 		}
 		if data == "[DONE]" {
 			flushToolCalls()
+			if ctx.Err() != nil {
+				return
+			}
 			select {
 			case <-ctx.Done():
 			case ch <- Chunk{Done: true}:
@@ -443,7 +452,7 @@ type idleBody struct {
 	mu        sync.Mutex
 	timer     *time.Timer
 	stop      func() bool
-	cancel    context.CancelFunc
+	cancel    context.CancelCauseFunc
 	idle      time.Duration
 	deadline  time.Time
 	closed    bool
@@ -452,7 +461,7 @@ type idleBody struct {
 	closeErr  error
 }
 
-func newIdleBody(ctx context.Context, body io.ReadCloser, idle time.Duration, cancel context.CancelFunc) *idleBody {
+func newIdleBody(ctx context.Context, body io.ReadCloser, idle time.Duration, cancel context.CancelCauseFunc) *idleBody {
 	b := &idleBody{ReadCloser: body, idle: idle, cancel: cancel, deadline: time.Now().Add(idle)}
 	b.mu.Lock()
 	b.stop = context.AfterFunc(ctx, func() { b.closeBody() })
@@ -474,7 +483,7 @@ func (b *idleBody) expire() {
 	}
 	b.expired = true
 	b.mu.Unlock()
-	b.cancel()
+	b.cancel(fmt.Errorf("stream idle timeout: %w", context.DeadlineExceeded))
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
@@ -496,7 +505,7 @@ func (b *idleBody) Close() error {
 	b.timer.Stop()
 	b.mu.Unlock()
 	b.stop()
-	b.cancel()
+	b.cancel(nil)
 	return b.closeBody()
 }
 

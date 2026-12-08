@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,5 +185,103 @@ func TestStreamTotalDeadlineWithUnreadOutput(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("blocked output leaked")
+	}
+}
+
+type idleCloseSignalBody struct {
+	io.Reader
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *idleCloseSignalBody) Close() error { b.once.Do(func() { close(b.closed) }); return nil }
+
+func TestIdleTimeoutWinsOverBufferedOutputAndDone(t *testing.T) {
+	for _, doneFrame := range []bool{false, true} {
+		t.Run(fmt.Sprint(doneFrame), func(t *testing.T) {
+			data := strings.Repeat("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n", 40)
+			if doneFrame {
+				data += "data: [DONE]\n\n"
+			}
+			body := &idleCloseSignalBody{Reader: strings.NewReader(data), closed: make(chan struct{})}
+			p := NewOpenAIProvider("http://upstream.invalid", "", "")
+			p.idleTimeout = 40 * time.Millisecond
+			p.streamTimeout = 3 * time.Second
+			var attempts atomic.Int32
+			p.HTTPClient = &http.Client{Transport: limitsTransport(func(r *http.Request) (*http.Response, error) {
+				attempts.Add(1)
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: body, Request: r}, nil
+			})}
+			ch, err := p.Stream(context.Background(), Request{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-body.closed:
+			case <-time.After(time.Second):
+				t.Fatal("idle timeout did not fire")
+			}
+			// Keep the consumer paused after idle cancellation, then inspect the terminal result.
+			time.Sleep(20 * time.Millisecond)
+			timer := time.NewTimer(300 * time.Millisecond)
+			defer timer.Stop()
+			var got error
+			count := 0
+			for {
+				select {
+				case chunk, ok := <-ch:
+					if !ok {
+						if !errors.Is(got, context.DeadlineExceeded) {
+							t.Errorf("idle timeout hidden: error=%v", got)
+						}
+						if count > cap(ch) {
+							t.Errorf("sender kept running after idle cancellation: %d chunks", count)
+						}
+						if attempts.Load() != 1 {
+							t.Error("stream retried after output")
+						}
+						return
+					}
+					count++
+					if chunk.Done {
+						t.Error("buffered DONE won over idle timeout")
+					}
+					if chunk.Err != nil {
+						got = chunk.Err
+					}
+				case <-timer.C:
+					t.Fatal("idle termination waited for total deadline")
+				}
+			}
+		})
+	}
+}
+
+func TestRetryableIdleAttemptDoesNotCancelSuccessfulStream(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	p := NewOpenAIProvider("http://upstream.invalid", "", "")
+	p.idleTimeout = 30 * time.Millisecond
+	p.wait = func(context.Context, time.Duration) error { return nil }
+	var attempts atomic.Int32
+	p.HTTPClient = &http.Client{Transport: limitsTransport(func(r *http.Request) (*http.Response, error) {
+		if attempts.Add(1) == 1 {
+			return &http.Response{StatusCode: 503, Header: make(http.Header), Body: reader, Request: r}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")), Request: r}, nil
+	})}
+	ch, err := p.Stream(context.Background(), Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	for c := range ch {
+		if c.Err != nil {
+			t.Fatal(c.Err)
+		}
+		done = done || c.Done
+	}
+	if !done || attempts.Load() != 2 {
+		t.Fatalf("done=%v attempts=%d", done, attempts.Load())
 	}
 }
