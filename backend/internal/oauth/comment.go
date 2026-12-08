@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 )
 
 // Comment GitHub `/pulls/{n}/comments` 返回的 review comment 字段子集
@@ -46,8 +47,11 @@ func (c *Client) PostPRComment(
 		payload["start_side"] = "RIGHT"
 	}
 	raw, _ := json.Marshal(payload)
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/%d/comments", owner, repo, prNumber)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	endpoint, err := repoURL(owner, repo, "pulls", strconv.Itoa(prNumber), "comments")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("oauth: build comment req: %w", err)
 	}
@@ -78,8 +82,11 @@ func (c *Client) PostPRComment(
 func (c *Client) PostIssueComment(ctx context.Context, accessToken, owner, repo string, issueNumber int, body string) (*Comment, error) {
 	payload := map[string]any{"body": body}
 	raw, _ := json.Marshal(payload)
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/issues/%d/comments", owner, repo, issueNumber)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	endpoint, err := repoURL(owner, repo, "issues", strconv.Itoa(issueNumber), "comments")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("oauth: build issue comment: %w", err)
 	}
@@ -109,8 +116,11 @@ func (c *Client) PostIssueComment(ctx context.Context, accessToken, owner, repo 
 // 权限：comment 作者本人或 maintainer 才能删
 // 404 当成"已被删"返 nil 让 caller 视作幂等
 func (c *Client) DeletePRComment(ctx context.Context, accessToken, owner, repo string, commentID int64) error {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/comments/%d", owner, repo, commentID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+	endpoint, err := repoURL(owner, repo, "pulls", "comments", strconv.FormatInt(commentID, 10))
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("oauth: build delete req: %w", err)
 	}

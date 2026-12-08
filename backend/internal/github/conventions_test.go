@@ -167,3 +167,20 @@ func TestFetchConventions_NonNotFoundError_Propagates(t *testing.T) {
 		t.Fatal("500 应传递为 error")
 	}
 }
+
+// go-github escapes the contents path itself, so fetchFileContent must pass it raw (pre-escaping would double-escape).
+func TestFetchFileContent_PathEscapedPerSegment(t *testing.T) {
+	var got string
+	c, cleanup := stubClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.EscapedPath()
+		contentsHandler("a b#c.go", "x")(w, r)
+	}))
+	defer cleanup()
+
+	if _, err := fetchFileContent(context.Background(), c, "a-b", "c.d", "dir/a b#c.go", nil); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if want := "/repos/a-b/c.d/contents/dir/a%20b%23c.go"; got != want {
+		t.Errorf("path = %q, want %q", got, want)
+	}
+}

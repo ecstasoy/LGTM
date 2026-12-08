@@ -1,4 +1,4 @@
-# Runs backend vet + tests, frontend type-check + tests + build, and the deploy-decision script tests on every PR and push to main
+# Runs backend vet + tests, a backend govulncheck scan, frontend type-check + tests + build, and the deploy-decision script tests on every PR and push to main
 name: CI
 
 on:
@@ -37,6 +37,30 @@ jobs:
 
       - name: go test
         run: go test ./... -race -count=1
+
+  govulncheck:
+    name: Backend vulnerability scan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      # v6 honours the toolchain line in go.mod, so the stdlib is scanned at the pinned Go release
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: go version
+        run: go version
+
+      # Exits non-zero when the code reaches a known vulnerability
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   frontend:
     name: Frontend (test + tsc + build)
