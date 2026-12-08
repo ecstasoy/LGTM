@@ -6,7 +6,8 @@
 # deploy.yml 实际 `flyctl deploy . --config backend/fly.toml --dockerfile backend/Dockerfile`
 
 # ============ builder ============
-FROM golang:1.25-alpine AS builder
+# Keep the Go version in sync with the toolchain line in backend/go.mod; digests are multi-arch index digests
+FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 # CGO 工具链 + sqlite 头文件
 RUN apk add --no-cache build-base sqlite-dev
@@ -28,7 +29,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build \
     -o /out/indexrepo ./cmd/indexrepo
 
 # ============ runner ============
-FROM alpine:3.24
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # CA certs 给 https 用；tzdata 给 logging 用本地时区
 RUN apk add --no-cache ca-certificates tzdata
