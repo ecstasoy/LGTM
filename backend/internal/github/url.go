@@ -29,20 +29,22 @@ func ParseURL(raw string) (owner, repo string, number int, err error) {
 	if u.Host != "github.com" {
 		return "", "", 0, ErrInvalidPRURL
 	}
-	// split the escaped path so an encoded "/" stays inside its segment and fails the name check
+	// split the escaped path, then decode each name, so an encoded "/" stays in its segment and fails the name check
 	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	// expected: [owner, repo, "pull", number, ...]
 	if len(parts) < 4 || parts[2] != "pull" {
 		return "", "", 0, ErrInvalidPRURL
 	}
-	if !validOwner(parts[0]) || !validRepo(parts[1]) {
+	owner, ownerErr := url.PathUnescape(parts[0])
+	repo, repoErr := url.PathUnescape(parts[1])
+	if ownerErr != nil || repoErr != nil || !validOwner(owner) || !validRepo(repo) {
 		return "", "", 0, ErrInvalidPRURL
 	}
 	n, convErr := strconv.Atoi(parts[3])
 	if convErr != nil || n <= 0 {
 		return "", "", 0, ErrInvalidPRURL
 	}
-	return parts[0], parts[1], n, nil
+	return owner, repo, n, nil
 }
 
 // validOwner matches GitHub user and organization names, including Enterprise Managed User logins like "octocat_acme".

@@ -54,6 +54,9 @@ func TestParseURL_OwnerRepoValidation(t *testing.T) {
 	}{
 		{"a-b/c.d", true},
 		{"A9/x_y-z.v2", true},
+		{"Hello%2DWorld/x", true},
+		{"o/%2Egithub", true},
+		{"%6fctocat/r", true},
 		{"octocat_acme/repo", true},
 		{"a_b/c", true},
 		{long(39) + "/r", true},
@@ -83,5 +86,12 @@ func TestParseURL_OwnerRepoValidation(t *testing.T) {
 				t.Fatalf("want error, got owner=%q repo=%q", owner, repo)
 			}
 		})
+	}
+}
+
+func TestParseURL_ReturnsDecodedOwnerRepo(t *testing.T) {
+	owner, repo, _, err := ParseURL("https://github.com/Hello%2DWorld/%2Egithub/pull/1")
+	if err != nil || owner != "Hello-World" || repo != ".github" {
+		t.Fatalf("got (%q, %q, %v), want (\"Hello-World\", \".github\", nil)", owner, repo, err)
 	}
 }
