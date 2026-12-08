@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -160,6 +162,8 @@ func buildAgentUserPrompt(pr gh.PullRequest, userQuery string, pCtx prctx.Contex
 // A deliberate v2 trade-off: steer quality is slightly below the first round, but it responds fast and burns no GitHub API quota.
 func PostSteer(d Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ctx, finish := beginReview(c, d)
+		defer finish()
 		if d.Store == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "steer disabled: store not configured"})
 			return
@@ -201,7 +205,6 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			return
 		}
 
-		ctx := c.Request.Context()
 		rec, err := d.Store.GetByID(ctx, id)
 		if err != nil {
 			slog.Error("steer get review", "err", err, "id", id)
@@ -319,6 +322,17 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			msgs = append(msgs, llm.Message{Role: "user", Content: userPrompt})
 
 			result, err := a.Run(ctx, llm.Request{Messages: msgs})
+			if ctx.Err() != nil {
+				return
+			}
+			var timeout net.Error
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+				(errors.As(err, &timeout) && timeout.Timeout()) {
+				writeSSE(c.Writer, "error", map[string]string{"stage": "agent", "message": err.Error()})
+				writeSSE(c.Writer, "done", map[string]any{})
+				c.Writer.Flush()
+				return
+			}
 			if err != nil {
 				slog.Warn("steer agent run failed", "err", err, "steps", result.Steps)
 				// only push error when the agent produced no text at all; when there is Output the info frame below already conveys it
@@ -367,6 +381,9 @@ func PostSteer(d Deps) gin.HandlerFunc {
 					}
 				}
 			}
+			if ctx.Err() != nil {
+				return
+			}
 			writeSSE(c.Writer, "done", map[string]any{})
 			c.Writer.Flush()
 			return
@@ -400,6 +417,9 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			case <-ctx.Done():
 				return false
 			case ev, ok := <-events:
+				if ctx.Err() != nil {
+					return false
+				}
 				if !ok {
 					writeSSERaw(w, "done", json.RawMessage(`{}`))
 					return false
