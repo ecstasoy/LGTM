@@ -7,7 +7,7 @@ import type { Suggestion } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { signInURL } from "@/lib/auth";
 import { ApiError, friendlyError } from "@/lib/errors";
-import { CategoryBadge, type Category } from "@/components/ui/badge";
+import { CategoryBadge } from "@/components/ui/badge";
 import { useAdopt } from "./AdoptContext";
 import { useT } from "@/lib/i18n/context";
 
@@ -151,7 +151,7 @@ export function InlineSuggestion({ suggestion, onCopy }: Props) {
           <Sparkle className="h-3 w-3" fill="currentColor" />
           {t.review.aiSuggestionBadge}
         </span>
-        <CategoryBadge category={suggestion.type as Category} />
+        <CategoryBadge category={suggestion.type} />
       </div>
       <div className="mb-1 text-sm font-semibold text-text">{suggestion.title}</div>
       <div className={cn("text-xs leading-[1.6] text-text-2", suggestion.patch ? "mb-2.5" : "mb-1")}>

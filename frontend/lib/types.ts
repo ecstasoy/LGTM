@@ -10,6 +10,22 @@ export interface Risk {
   reason: string;
 }
 
+const SEVERITY_RANK: Record<Risk["severity"], number> = { high: 0, medium: 1, low: 2 };
+const UNKNOWN_SEVERITY_RANK = 3;
+
+// severityRank maps a severity to its sort rank; values outside the union rank after low instead of yielding NaN.
+function severityRank(severity: string): number {
+  return Object.prototype.hasOwnProperty.call(SEVERITY_RANK, severity)
+    ? SEVERITY_RANK[severity as Risk["severity"]]
+    : UNKNOWN_SEVERITY_RANK;
+}
+
+// compareRisks orders risks by severity (high first, unknown last), then by confidence (high first).
+export function compareRisks(a: Risk, b: Risk): number {
+  const sevDiff = severityRank(a.severity) - severityRank(b.severity);
+  return sevDiff !== 0 ? sevDiff : b.confidence - a.confidence;
+}
+
 export interface Patch {
   lang: string;
   before: string;
@@ -30,7 +46,7 @@ export interface Suggestion {
   line: number; // Last line of the anchored range, on the new side of the diff.
   start_line?: number; // First line of a multi-line range; omitted when the suggestion covers `line` alone.
   outside_diff?: boolean; // `line` is not a changed line, so it cannot be posted as an inline comment.
-  type: "bug" | "style" | "perf" | "security" | "concurrency";
+  type: "bug" | "style" | "perf" | "security" | "concurrency" | "other"; // the backend maps anything else to "other"
   title: string;
   body: string;
   patch?: Patch | null; // null/omitted when the LLM can't produce a concrete code rewrite

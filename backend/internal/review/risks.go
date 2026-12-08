@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,13 +11,13 @@ import (
 	"github.com/ecstasoy/LGTM/backend/internal/prompts"
 )
 
-// Risk risks_done 事件 payload 中的一项。
+// Risk is one item of the risks_done payload; normalizeRisks guarantees the enum and range comments below.
 type Risk struct {
 	File       string  `json:"file"`
 	Line       int     `json:"line,omitempty"`
 	Severity   string  `json:"severity"`   // high | medium | low
 	Category   string  `json:"category"`   // bug | security | perf | style | concurrency | breaking | other
-	Confidence float32 `json:"confidence"` // 0.0-1.0，前端按 ≥ 0.9 默认展开
+	Confidence float32 `json:"confidence"` // 0.0-1.0; the frontend expands >= 0.9 by default.
 	Reason     string  `json:"reason"`
 }
 
@@ -28,7 +27,7 @@ var risksSystemByLocale = map[i18n.Locale]string{
 	i18n.EN: "You are a code reviewer. Emit strict JSON exactly as specified, nothing else.",
 }
 
-// RisksStage 渲染 risks.<locale>.tmpl，强制 JSON 输出，解析后 emit 一次 risks_done。
+// RisksStage renders risks.<locale>.tmpl, parses the JSON answer (re-asking once if needed), normalizes it and emits one risks_done.
 type RisksStage struct {
 	Model       string
 	Temperature float32
@@ -47,13 +46,14 @@ func (s RisksStage) Run(ctx context.Context, c prctx.Context, p llm.Provider) (<
 		return nil, fmt.Errorf("risks: render template: %w", err)
 	}
 
-	chunks, err := p.Stream(ctx, llm.Request{
+	req := llm.Request{
 		System:      risksSystemByLocale[s.Locale],
 		User:        buf.String(),
 		Model:       s.Model,
 		Temperature: s.Temperature,
-		JSONSchema:  &llm.Schema{Name: "risks"}, // 触发 provider 的 json_object 模式
-	})
+		JSONSchema:  &llm.Schema{Name: "risks"}, // Switches the provider to json_object mode.
+	}
+	chunks, err := p.Stream(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("risks: stream: %w", err)
 	}
@@ -62,42 +62,22 @@ func (s RisksStage) Run(ctx context.Context, c prctx.Context, p llm.Provider) (<
 	go func() {
 		defer close(events)
 
-		// 先把所有 chunk 拼成完整 JSON 文本
-		var raw strings.Builder
-		for chunk := range chunks {
-			if chunk.Err != nil {
-				emit(events, "error", map[string]string{"stage": "risks", "message": chunk.Err.Error()})
-				return
-			}
-			if chunk.Done {
-				break
-			}
-			raw.WriteString(chunk.Text)
-		}
-
-		// 解析 JSON {"risks":[...]}
-		var parsed struct {
-			Risks *[]Risk `json:"risks"`
-		}
-		if err := json.Unmarshal([]byte(raw.String()), &parsed); err != nil {
-			emit(events, "error", map[string]string{
-				"stage":   "risks",
-				"message": fmt.Sprintf("parse risks JSON: %v", err),
-			})
+		raw, err := collectText(chunks)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "risks", "message": err.Error()})
 			return
 		}
-		if parsed.Risks == nil {
-			emit(events, "error", map[string]string{
-				"stage":   "risks",
-				"message": "parse risks JSON: missing risks array",
-			})
+		risks, err := parseOrRepair(ctx, p, "risks", s.Locale, req, raw, parseRisks)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "risks", "message": err.Error()})
 			return
 		}
+		normalizeRisks(risks)
 
 		select {
 		case <-ctx.Done():
 			return
-		case events <- buildEvent("risks_done", *parsed.Risks):
+		case events <- buildEvent("risks_done", risks):
 		}
 		emit(events, "done", map[string]string{"stage": "risks"})
 	}()

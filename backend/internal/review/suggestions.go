@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -19,15 +18,13 @@ type Patch struct {
 	After  string `json:"after"`
 }
 
-// Suggestion suggestions_done 事件 payload 中的一项。
-// 扩展自 prototype/ 的 data.js shape：title + body 区分摘要与细节；
-// patch 可选 —— LLM 给不出具体代码改写时省略，UI 仅展示 title + body。
+// Suggestion is one item of the suggestions_done payload: title is the summary, body the detail, patch an optional rewrite.
 type Suggestion struct {
 	File        string `json:"file"`
 	Line        int    `json:"line"`
 	StartLine   int    `json:"start_line,omitempty"`   // First line of a multi-line range ending at Line; 0 means Line alone.
 	OutsideDiff bool   `json:"outside_diff,omitempty"` // Line is not a new-side diff line, so GitHub cannot attach it inline.
-	Type        string `json:"type"`                   // bug | style | perf | security | concurrency
+	Type        string `json:"type"`                   // bug | style | perf | security | concurrency | other (normalizeSuggestions fallback)
 	Title       string `json:"title"`
 	Body        string `json:"body"`
 	Patch       *Patch `json:"patch,omitempty"`
@@ -41,7 +38,7 @@ var suggestionsSystemByLocale = map[i18n.Locale]string{
 	i18n.EN: "You are a code reviewer. Emit strict JSON exactly as specified, nothing else. Write every string field in English.",
 }
 
-// SuggestionsStage renders suggestions.<locale>.tmpl, parses the strict JSON, anchors it to the L2 diffs and emits one suggestions_done.
+// SuggestionsStage renders suggestions.<locale>.tmpl, parses the JSON answer (re-asking once if needed), normalizes and anchors it, and emits one suggestions_done.
 type SuggestionsStage struct {
 	Model       string
 	Temperature float32
@@ -60,13 +57,14 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 		return nil, fmt.Errorf("suggestions: render template: %w", err)
 	}
 
-	chunks, err := p.Stream(ctx, llm.Request{
+	req := llm.Request{
 		System:      suggestionsSystemByLocale[s.Locale],
 		User:        buf.String(),
 		Model:       s.Model,
 		Temperature: s.Temperature,
-		JSONSchema:  &llm.Schema{Name: "suggestions"}, // 触发 provider 的 json_object 模式
-	})
+		JSONSchema:  &llm.Schema{Name: "suggestions"}, // Switches the provider to json_object mode.
+	}
+	chunks, err := p.Stream(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("suggestions: stream: %w", err)
 	}
@@ -75,39 +73,19 @@ func (s SuggestionsStage) Run(ctx context.Context, c prctx.Context, p llm.Provid
 	go func() {
 		defer close(events)
 
-		// 拼成完整 JSON
-		var raw strings.Builder
-		for chunk := range chunks {
-			if chunk.Err != nil {
-				emit(events, "error", map[string]string{"stage": "suggestions", "message": chunk.Err.Error()})
-				return
-			}
-			if chunk.Done {
-				break
-			}
-			raw.WriteString(chunk.Text)
-		}
-
-		// 解析 {"suggestions":[...]}；用指针区分 missing vs []
-		var parsed struct {
-			Suggestions *[]Suggestion `json:"suggestions"`
-		}
-		if err := json.Unmarshal([]byte(raw.String()), &parsed); err != nil {
-			emit(events, "error", map[string]string{
-				"stage":   "suggestions",
-				"message": fmt.Sprintf("parse suggestions JSON: %v", err),
-			})
+		raw, err := collectText(chunks)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return
 		}
-		if parsed.Suggestions == nil {
-			emit(events, "error", map[string]string{
-				"stage":   "suggestions",
-				"message": "parse suggestions JSON: missing suggestions array",
-			})
+		sgs, err := parseOrRepair(ctx, p, "suggestions", s.Locale, req, raw, parseSuggestions)
+		if err != nil {
+			emit(events, "error", map[string]string{"stage": "suggestions", "message": err.Error()})
 			return
 		}
 
-		anchored := AnchorSuggestions(*parsed.Suggestions, c.L2Files)
+		normalizeSuggestions(sgs)
+		anchored := AnchorSuggestions(sgs, c.L2Files)
 		select {
 		case <-ctx.Done():
 			return

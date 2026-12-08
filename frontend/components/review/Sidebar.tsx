@@ -11,7 +11,7 @@ import {
   FileText,
 } from "lucide-react";
 
-import type { Check, File, PrMeta, Risk } from "@/lib/types";
+import { compareRisks, type Check, type File, type PrMeta, type Risk } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { formatAuthorRole } from "@/lib/format";
 import { CIStatus, type CIStatusValue } from "@/components/ui/ci-status";
@@ -215,17 +215,12 @@ function TreeNodeView({
 
 // ─────────────── Risks tab ───────────────
 
-const SEV_RANK: Record<Risk["severity"], number> = { high: 0, medium: 1, low: 2 };
-
 function RisksTab({ risks, onPick }: { risks: Risk[]; onPick?: (r: Risk) => void }) {
   const t = useT();
   if (risks.length === 0) {
     return <p className="px-3 py-3 text-xs text-muted">{t.review.sidebarNoRisksFound}</p>;
   }
-  const sorted = [...risks].sort((a, b) => {
-    const sevDiff = SEV_RANK[a.severity] - SEV_RANK[b.severity];
-    return sevDiff !== 0 ? sevDiff : b.confidence - a.confidence;
-  });
+  const sorted = [...risks].sort(compareRisks);
   const counts: Record<string, number> = {};
   for (const r of risks) counts[r.severity] = (counts[r.severity] ?? 0) + 1;
 
