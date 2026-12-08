@@ -6,21 +6,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 )
 
-// OpenAIEmbedder 调 OpenAI 兼容的 /v1/embeddings。
-// 推荐用 text-embedding-3-small（1536 维，$0.02/M tokens，中文质量够 demo）。
-// DeepSeek 没 embedding API；要么用 OpenAI 真账号，要么换豆包 doubao-embedding / Voyage。
+const embeddingBatchTimeout = 30 * time.Second
+
+// OpenAIEmbedder calls an OpenAI-compatible embeddings endpoint.
 type OpenAIEmbedder struct {
-	BaseURL    string
-	APIKey     string
-	Model      string // 空时默认 text-embedding-3-small
-	HTTPClient *http.Client
+	BaseURL      string
+	APIKey       string
+	Model        string // Defaults to text-embedding-3-small
+	HTTPClient   *http.Client
+	batchTimeout time.Duration
 }
 
-// NewOpenAIEmbedder 构造器
+// NewOpenAIEmbedder constructs an embedder.
 func NewOpenAIEmbedder(baseURL, apiKey, model string) *OpenAIEmbedder {
 	if model == "" {
 		model = "text-embedding-3-small"
@@ -28,8 +32,7 @@ func NewOpenAIEmbedder(baseURL, apiKey, model string) *OpenAIEmbedder {
 	return &OpenAIEmbedder{BaseURL: baseURL, APIKey: apiKey, Model: model}
 }
 
-// Embed 批量请求；OpenAI 一次最多 2048 条；超过分批。
-// 失败时整批返 err，不部分返回 —— 调用方应重试或降级 Noop。
+// Embed splits inputs into batches of at most 2048 and returns no partial result on failure.
 func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -44,10 +47,19 @@ func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 		}
 		out = append(out, batch...)
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return out, nil
 }
 
 func (e *OpenAIEmbedder) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	timeout := e.batchTimeout
+	if timeout <= 0 {
+		timeout = embeddingBatchTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	body, err := json.Marshal(openAIEmbeddingsRequest{Model: e.Model, Input: texts})
 	if err != nil {
 		return nil, err
@@ -62,13 +74,17 @@ func (e *OpenAIEmbedder) embedBatch(ctx context.Context, texts []string) ([][]fl
 
 	client := e.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultEmbeddingClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("post embeddings: %w", err)
 	}
-	defer resp.Body.Close()
+	var closeOnce sync.Once
+	closeBody := func() { closeOnce.Do(func() { resp.Body.Close() }) }
+	defer closeBody()
+	stop := context.AfterFunc(ctx, closeBody)
+	defer stop()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("embeddings: status %d: %s", resp.StatusCode, string(b))
@@ -78,13 +94,16 @@ func (e *OpenAIEmbedder) embedBatch(ctx context.Context, texts []string) ([][]fl
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decode embeddings: %w", err)
 	}
-	// OpenAI 返回顺序与 input 一一对应（按 index 排）
+	// Restore input order using the response indices.
 	out := make([][]float32, len(texts))
 	for _, d := range parsed.Data {
 		if d.Index < 0 || d.Index >= len(out) {
 			continue
 		}
 		out[d.Index] = d.Embedding
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return out, nil
 }
@@ -99,4 +118,14 @@ type openAIEmbeddingsResponse struct {
 		Index     int       `json:"index"`
 		Embedding []float32 `json:"embedding"`
 	} `json:"data"`
+}
+
+var defaultEmbeddingClient = newEmbeddingClient()
+
+func newEmbeddingClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	tr.ResponseHeaderTimeout = 15 * time.Second
+	return &http.Client{Transport: tr}
 }
