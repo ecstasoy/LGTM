@@ -66,7 +66,10 @@ func (c *Client) GetInstallationToken(ctx context.Context, appJWT string, instal
 // GetRepoInstallationID 查某个 repo 上 App 的 installation_id
 // /repos/{o}/{r}/installation 用 App JWT 调；404 = 没装；其它非 200 = 调用错
 func (c *Client) GetRepoInstallationID(ctx context.Context, appJWT, owner, repo string) (int64, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/installation", owner, repo)
+	url, err := repoURL(owner, repo, "installation")
+	if err != nil {
+		return 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, fmt.Errorf("oauth: build installation lookup: %w", err)
