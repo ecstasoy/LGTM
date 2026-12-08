@@ -2,7 +2,7 @@
 
 import { AlertTriangle, ArrowUpRight } from "lucide-react";
 
-import type { Risk } from "@/lib/types";
+import { compareRisks, type Risk } from "@/lib/types";
 import { CategoryBadge, SeverityBadge, type Category } from "@/components/ui/badge";
 import { useT } from "@/lib/i18n/context";
 
@@ -13,20 +13,13 @@ interface Props {
   onPickRisk?: (risk: Risk) => void;
 }
 
-// 排序键：severity 高 → 低；同 severity 按 confidence 高 → 低
-const SEV_RANK: Record<Risk["severity"], number> = { high: 0, medium: 1, low: 2 };
-
-// RisksList 风险识别面板：标题 + 数量；按 severity → confidence 排序
-// 点击 row 跳 Diff 视图 + 滚到对应行（onPickRisk 不传则纯展示）
+// RisksList is the risks panel: title and count, rows sorted by compareRisks.
+// Clicking a row jumps to its Diff line; without onPickRisk the rows are display-only.
 export function RisksList({ risks, onPickRisk }: Props) {
   const t = useT();
   if (risks.length === 0) return null;
 
-  const sorted = [...risks].sort((a, b) => {
-    const sevDiff = SEV_RANK[a.severity] - SEV_RANK[b.severity];
-    if (sevDiff !== 0) return sevDiff;
-    return b.confidence - a.confidence;
-  });
+  const sorted = [...risks].sort(compareRisks);
 
   return (
     <section className="rounded-lg border border-border bg-surface">
