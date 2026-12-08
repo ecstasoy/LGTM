@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 )
 
 // ReviewCommentInline is one inline comment submitted with a review, on line Line (or StartLine..Line) of Path.
@@ -50,8 +51,11 @@ func (c *Client) PostPRReview(
 		"comments":  inline,
 	}
 	raw, _ := json.Marshal(payload)
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/%d/reviews", owner, repo, prNumber)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	endpoint, err := repoURL(owner, repo, "pulls", strconv.Itoa(prNumber), "reviews")
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("oauth: build review req: %w", err)
 	}

@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 )
 
 // GetPullHeadSHA returns the PR's current head commit, so a finished review can tell whether it is already stale.
 func (c *Client) GetPullHeadSHA(ctx context.Context, accessToken, owner, repo string, number int) (string, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/%d", owner, repo, number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint, err := repoURL(owner, repo, "pulls", strconv.Itoa(number))
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", fmt.Errorf("oauth: build pull req: %w", err)
 	}
