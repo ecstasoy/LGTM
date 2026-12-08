@@ -22,8 +22,8 @@ func pathRecorder(t *testing.T) (*Client, chan string) {
 func TestAPICallsEscapePathSegments(t *testing.T) {
 	c, paths := pathRecorder(t)
 	ctx := context.Background()
-	const o, r = "a/b", "c?d#e"
-	const prefix = "/repos/a%2Fb/c%3Fd%23e"
+	const o, r = "a b", "c?d#e"
+	const prefix = "/repos/a%20b/c%3Fd%23e"
 	cases := []struct {
 		name string
 		call func() error
@@ -83,7 +83,7 @@ func TestRepoURL(t *testing.T) {
 	}{
 		{"a-b", "c.d", []string{"pulls", "7"}, "https://api.github.com/repos/a-b/c.d/pulls/7"},
 		{"a b", "c%d", []string{"installation"}, "https://api.github.com/repos/a%20b/c%25d/installation"},
-		{"o", "r", []string{"collaborators", "x/../y", "permission"}, "https://api.github.com/repos/o/r/collaborators/x%2F..%2Fy/permission"},
+		{"o", "r", []string{"collaborators", "u#1", "permission"}, "https://api.github.com/repos/o/r/collaborators/u%231/permission"},
 	}
 	for _, c := range cases {
 		got, err := repoURL(c.owner, c.repo, c.rest...)
@@ -91,7 +91,7 @@ func TestRepoURL(t *testing.T) {
 			t.Errorf("repoURL(%q, %q, %q) = %q, %v; want %q", c.owner, c.repo, c.rest, got, err, c.want)
 		}
 	}
-	for _, bad := range [][]string{{"..", "r"}, {"o", "."}, {"", "r"}, {"o", "r", ".."}, {"o", "r", ""}} {
+	for _, bad := range [][]string{{"..", "r"}, {"o", "."}, {"", "r"}, {"o", "r", ".."}, {"o", "r", ""}, {"a/b", "r"}, {"o", "a\\b"}, {"o", "r", "x/../y"}} {
 		if got, err := repoURL(bad[0], bad[1], bad[2:]...); err == nil {
 			t.Errorf("repoURL(%q) = %q, want error", bad, got)
 		}
