@@ -1,6 +1,9 @@
 package github
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseURL(t *testing.T) {
 	cases := []struct {
@@ -38,6 +41,42 @@ func TestParseURL(t *testing.T) {
 			if owner != c.owner || repo != c.repo || number != c.number {
 				t.Errorf("got (%q, %q, %d), want (%q, %q, %d)",
 					owner, repo, number, c.owner, c.repo, c.number)
+			}
+		})
+	}
+}
+
+func TestParseURL_OwnerRepoValidation(t *testing.T) {
+	long := func(n int) string { return strings.Repeat("a", n) }
+	cases := []struct {
+		ownerRepo string
+		ok        bool
+	}{
+		{"a-b/c.d", true},
+		{"A9/x_y-z.v2", true},
+		{long(39) + "/r", true},
+		{"o/" + long(100), true},
+		{"../x", false},
+		{"a b/c", false},
+		{"a%20b/c", false},
+		{"-a/b", false},
+		{"a_b/c", false},
+		{long(40) + "/r", false},
+		{"a/..", false},
+		{"a/.", false},
+		{"a/%2E%2E", false},
+		{"a/b%2Fc", false},
+		{"a/b c", false},
+		{"o/" + long(101), false},
+	}
+	for _, c := range cases {
+		t.Run(c.ownerRepo, func(t *testing.T) {
+			owner, repo, _, err := ParseURL("https://github.com/" + c.ownerRepo + "/pull/1")
+			if c.ok && err != nil {
+				t.Fatalf("want ok, got %v", err)
+			}
+			if !c.ok && err == nil {
+				t.Fatalf("want error, got owner=%q repo=%q", owner, repo)
 			}
 		})
 	}
