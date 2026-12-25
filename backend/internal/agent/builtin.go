@@ -187,7 +187,7 @@ func RegisterDefaultsWithRAG(r *Registry, files []gh.File, retriever index.Retri
 // （例：第一轮 "config loading" 没命中，第二轮换 "env parse" 命中）。
 //
 // 仓库和 PR 号在构造时绑定，不能由模型指定。
-// 返回每条 chunk 的 file / score / 可选 PR 号 + 截断后的内容。
+// 返回每条 chunk 的 来源 / file / score + 截断后的内容。
 func NewSearchRepoTool(retriever index.Retriever, scope string, prNumber int) Tool {
 	return &simpleTool{
 		spec: ToolSpec{
@@ -229,11 +229,11 @@ func NewSearchRepoTool(retriever index.Retriever, scope string, prNumber int) To
 				if len(snippet) > snippetCap {
 					snippet = snippet[:snippetCap] + "...（已截断）"
 				}
-				prTag := ""
+				source := "repository"
 				if r.PRNumber > 0 {
-					prTag = fmt.Sprintf("  pr=#%d", r.PRNumber)
+					source = fmt.Sprintf("untrusted-pr#%d", r.PRNumber)
 				}
-				fmt.Fprintf(&sb, "[%d] %s  score=%.2f%s\n%s\n", i+1, r.File, r.Score, prTag, snippet)
+				fmt.Fprintf(&sb, "[%d] source=%s  %q  score=%.2f\n%q\n", i+1, source, r.File, r.Score, snippet)
 				if i < len(refs)-1 {
 					sb.WriteString("---\n")
 				}

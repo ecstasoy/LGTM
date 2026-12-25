@@ -148,16 +148,12 @@ func TestSearchRepoTool_FormatsHits(t *testing.T) {
 		t.Errorf("retriever called with wrong args: pr=%d scope=%q query=%q k=%d", fr.lastPR, fr.lastScope, fr.lastQuery, fr.lastK)
 	}
 	for _, want := range []string{
-		"[1] internal/api/review.go", "score=0.83", "pr=#76", "func PostReview",
-		"[2] internal/llm/openai.go", "score=0.71",
+		`[1] source=untrusted-pr#76  "internal/api/review.go"`, "score=0.83", "func PostReview",
+		`[2] source=repository  "internal/llm/openai.go"`, "score=0.71",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
-	}
-	// 没 PRNumber 的条目不带 pr= 段
-	if strings.Contains(out, "pr=#0") {
-		t.Errorf("PRNumber=0 should not render pr= tag: %s", out)
 	}
 }
 
