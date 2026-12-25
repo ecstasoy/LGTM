@@ -128,9 +128,9 @@ EMBEDDING_MODEL=text-embedding-3-small
 RAG_DB_PATH=./data/rag.db
 ```
 
-运行时会把本次 PR 的 patch 按 hunk 切成 chunk 写入 `rag.db`。这能积累同一仓库过去评审过的 PR 上下文，但不是完整仓库索引。
+服务端把每个 diff 片段按仓库和 PR 号写入 `rag.db`。评审和 `search_repo` 只能检索仓库索引及当前 PR 的片段，每条结果都会标注来源。
 
-如果要先索引整个本地仓库，可以手动跑：
+请在可信的目标分支上使用干净的工作目录运行离线索引器。它会将索引到的所有文件视为仓库代码。
 
 ```bash
 cd backend
@@ -138,6 +138,14 @@ go run ./cmd/indexrepo --scope ecstasoy/LGTM --dir .. --db ./data/rag.db --env .
 ```
 
 容器部署时还有一条路径：`backend/entrypoint.sh` 会在 `RAG_SCOPE` 非空且 `/app/src` 存在时，后台执行 `/app/indexrepo` 做全仓预索引。Fly 配置里已经给本仓设置了 `RAG_SCOPE`。
+
+**升级已有索引**时，新版服务只读取 `scoped_chunks` 表。旧表 `chunks` 中部分记录的来源无法确认，因此不会沿用。请用上面的新版索引器逐仓重建，并检查日志中是否有写入失败的批次。重建完成前，仓库检索结果可能不完整。
+
+旧进程全部停止且确认重建成功后，可以在 `backend/` 下执行以下命令清理旧表。请按实际情况替换 RAG 数据库路径。这会删除所有仓库的旧索引。不要把旧记录复制到 `scoped_chunks`。
+
+```sh
+sqlite3 ./data/rag.db 'DROP TABLE IF EXISTS chunks;'
+```
 
 ## API 概览
 
@@ -214,7 +222,7 @@ Embedding 单独走 `index.Embedder`，不复用聊天模型。DeepSeek 目前�
 | L1 | PR meta | 标题、正文、作者、标签、分支、文件统计、CI checks、每个文件的增删行 |
 | L2 | PR diff | 每个改动文件的 patch hunk；当前不拉完整文件全文 |
 | L3 | 项目约定 | PR head 上的 `README.md`、`CONTRIBUTING.md`、`CLAUDE.md` 或 `AGENTS.md` |
-| L4 | RAG 引用 | SQLite 中同一 `owner/repo` scope 下的代码 chunk，来自离线索引或过去评审写入的 PR hunk |
+| L4 | RAG 引用 | SQLite 中同一 `owner/repo` scope 下的代码 chunk，来自离线索引或当前 PR 的 hunk |
 
 预算逻辑在 [`backend/internal/prctx/layered.go`](./backend/internal/prctx/layered.go)：
 
