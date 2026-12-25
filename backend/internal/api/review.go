@@ -55,10 +55,13 @@ func splitPatchToHunks(patch string) []string {
 }
 
 // indexPRChunks splits this PR's file patches into hunk chunks and writes them to the index synchronously
-// scope = "owner/repo"; the same (scope,path,idx) is overwritten ON CONFLICT, so re-reviewing a PR does not re-embed
+// Re-reviewing replaces only hunks with the same (scope, PR number, path, idx).
 // idx = hunk ordinal within a path (0-based), so multi-hunk files do not overwrite each other
 // failures only warn, never block the review; NoopIndexer is a no-op with no API calls
 func indexPRChunks(ctx context.Context, idx index.Indexer, pr gh.PullRequest) {
+	if pr.Number <= 0 { // Zero is reserved for the offline repository index.
+		return
+	}
 	if _, isNoop := idx.(index.NoopIndexer); isNoop {
 		return
 	}

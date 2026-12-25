@@ -20,7 +20,7 @@ import (
 //   - demo 量级（单仓 < 10K chunks）brute-force 已经 sub-second
 //   - v3 万级 chunk 时再上 sqlite-vss / pgvector / Qdrant
 //
-// 表结构 chunks(scope, path, idx, content, embedding BLOB)；按 (scope, path, idx) 唯一。
+// 按 (scope, pr_number, path, idx) 唯一，pr_number = 0 专供离线仓库索引。
 type SQLiteRetriever struct {
 	db       *sql.DB
 	embedder Embedder
@@ -48,50 +48,21 @@ func NewSQLiteRetriever(path string, embedder Embedder) (*SQLiteRetriever, error
 		_ = db.Close()
 		return nil, fmt.Errorf("retriever apply schema: %w", err)
 	}
-	// 兼容旧 DB：缺 pr_number 列时补加；新 DB 走 ALTER TABLE 也无副作用
-	var hasPRNumber int
-	if err := db.QueryRowContext(context.Background(), migrateAddPRNumber).Scan(&hasPRNumber); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("retriever sniff pr_number: %w", err)
-	}
-	if hasPRNumber == 0 {
-		if _, err := db.ExecContext(context.Background(), `ALTER TABLE chunks ADD COLUMN pr_number INTEGER NOT NULL DEFAULT 0`); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("retriever add pr_number column: %w", err)
-		}
-	}
-	// 折叠旧库里大小写不一致的 scope（GitHub owner/repo 大小写不敏感，曾把同仓拆成两个 scope）
-	if _, err := db.ExecContext(context.Background(), migrateLowercaseScope); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("retriever normalize scope case: %w", err)
-	}
 	return &SQLiteRetriever{db: db, embedder: embedder}, nil
 }
 
+// Legacy chunks may contain PR diffs even when pr_number = 0. Start clean and
+// let indexrepo rebuild repository content from a known checkout.
 const retrieverSchema = `
-CREATE TABLE IF NOT EXISTS chunks (
+CREATE TABLE IF NOT EXISTS scoped_chunks (
     scope     TEXT NOT NULL,
+    pr_number INTEGER NOT NULL CHECK (pr_number >= 0),
     path      TEXT NOT NULL,
     idx       INTEGER NOT NULL,
     content   TEXT NOT NULL,
     embedding BLOB NOT NULL,
-    PRIMARY KEY (scope, path, idx)
+    PRIMARY KEY (scope, pr_number, path, idx)
 );
-
-CREATE INDEX IF NOT EXISTS idx_chunks_scope ON chunks(scope);
-`
-
-// migrateSchema 兼容已存在的旧 DB（没 pr_number 列）；新装 DB 由上面 CREATE 建表后再加列同效果
-// SQLite 不支持 IF NOT EXISTS on ADD COLUMN，所以 sniff pragma_table_info 再决定
-const migrateAddPRNumber = `
-SELECT COUNT(*) FROM pragma_table_info('chunks') WHERE name='pr_number'
-`
-
-// migrateLowercaseScope 把历史大小写不一致的 scope 折叠成小写；冲突时保留已有小写行。幂等。
-const migrateLowercaseScope = `
-INSERT OR IGNORE INTO chunks (scope, path, idx, content, embedding, pr_number)
-  SELECT lower(scope), path, idx, content, embedding, pr_number FROM chunks WHERE scope <> lower(scope);
-DELETE FROM chunks WHERE scope <> lower(scope);
 `
 
 // Close 关闭底层 db。
@@ -101,7 +72,7 @@ func (r *SQLiteRetriever) Close() error { return r.db.Close() }
 // 公共类型见 index.IndexerChunk（与本类型同形状）。
 type Chunk = IndexerChunk
 
-// UpsertMany 批量编码并写入；同 (scope, path, idx) 会覆盖。
+// UpsertMany 批量编码并写入；同 (scope, pr_number, path, idx) 会覆盖。
 // 失败整批返 err（半部分写入也算成功，下次重跑用 ON CONFLICT 自动去重）。
 func (r *SQLiteRetriever) UpsertMany(ctx context.Context, scope string, chunks []IndexerChunk) error {
 	if len(chunks) == 0 {
@@ -126,10 +97,10 @@ func (r *SQLiteRetriever) UpsertMany(ctx context.Context, scope string, chunks [
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	const q = `INSERT INTO chunks (scope, path, idx, content, embedding, pr_number)
+	const q = `INSERT INTO scoped_chunks (scope, path, idx, content, embedding, pr_number)
 	           VALUES (?, ?, ?, ?, ?, ?)
-	           ON CONFLICT(scope, path, idx)
-	           DO UPDATE SET content = excluded.content, embedding = excluded.embedding, pr_number = excluded.pr_number`
+	           ON CONFLICT(scope, pr_number, path, idx)
+	           DO UPDATE SET content = excluded.content, embedding = excluded.embedding`
 	stmt, err := tx.PrepareContext(ctx, q)
 	if err != nil {
 		return err
@@ -145,8 +116,8 @@ func (r *SQLiteRetriever) UpsertMany(ctx context.Context, scope string, chunks [
 	return tx.Commit()
 }
 
-// Retrieve embed query → SELECT scope 内所有 chunks → 内存 cosine 排序 → top-K
-func (r *SQLiteRetriever) Retrieve(ctx context.Context, scope, query string, k int) ([]Reference, error) {
+// Retrieve embed query → SELECT 仓库和当前 PR 的 chunks → 内存 cosine 排序 → top-K
+func (r *SQLiteRetriever) Retrieve(ctx context.Context, scope string, prNumber int, query string, k int) ([]Reference, error) {
 	if k <= 0 {
 		k = 4
 	}
@@ -163,9 +134,10 @@ func (r *SQLiteRetriever) Retrieve(ctx context.Context, scope, query string, k i
 	}
 	queryVec := qv[0]
 
-	// 全表 select 同 scope；万级以下 brute-force OK
-	const q = `SELECT path, idx, content, embedding, pr_number FROM chunks WHERE scope = ?`
-	rows, err := r.db.QueryContext(ctx, q, scope)
+	// Filter before scoring so other PRs cannot displace eligible top-K hits.
+	const q = `SELECT path, idx, content, embedding, pr_number FROM scoped_chunks
+	           WHERE scope = ? AND pr_number IN (0, ?)`
+	rows, err := r.db.QueryContext(ctx, q, scope, prNumber)
 	if err != nil {
 		return nil, fmt.Errorf("retriever query: %w", err)
 	}

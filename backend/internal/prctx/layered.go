@@ -195,7 +195,7 @@ func (b *LayeredBuilder) buildL4(
 		query = query[:1024]
 	}
 	// 多召一些备用：阈值过滤 + L2 去重后可能剩不到 K 条
-	refs, err := b.Retriever.Retrieve(ctx, scope, query, defaultRAGTopK*3)
+	refs, err := b.Retriever.Retrieve(ctx, scope, pr.Number, query, defaultRAGTopK*3)
 	if err != nil {
 		slog.Warn("prctx: RAG retrieve failed; skipping L4", "scope", scope, "err", err)
 		return nil, 0

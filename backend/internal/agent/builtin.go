@@ -168,7 +168,7 @@ func RegisterDefaults(r *Registry, files []gh.File) {
 // RegisterDefaultsWithRAG 在 RegisterDefaults 基础上额外注册 search_repo。
 // retriever 为 nil / NoopRetriever / scope 为空 任一条件成立时跳过 search_repo，
 // agent 仍可用其余三个 PR 沙盒工具。
-func RegisterDefaultsWithRAG(r *Registry, files []gh.File, retriever index.Retriever, scope string) {
+func RegisterDefaultsWithRAG(r *Registry, files []gh.File, retriever index.Retriever, scope string, prNumber int) {
 	RegisterDefaults(r, files)
 	if retriever == nil {
 		return
@@ -179,16 +179,16 @@ func RegisterDefaultsWithRAG(r *Registry, files []gh.File, retriever index.Retri
 	if strings.TrimSpace(scope) == "" {
 		return
 	}
-	r.Register(NewSearchRepoTool(retriever, scope))
+	r.Register(NewSearchRepoTool(retriever, scope, prNumber))
 }
 
 // NewSearchRepoTool 让 agent 在 RAG 全仓索引里语义检索代码片段。
 // 与 prctx L4 一次性注入不同：agent 可按对话进展不断换 query 精化召回
 // （例：第一轮 "config loading" 没命中，第二轮换 "env parse" 命中）。
 //
-// scope 在构造时 bound，避免 LLM 试图跨仓串扰；retriever 同样在构造时 bound。
+// 仓库和 PR 号在构造时绑定，不能由模型指定。
 // 返回每条 chunk 的 file / score / 可选 PR 号 + 截断后的内容。
-func NewSearchRepoTool(retriever index.Retriever, scope string) Tool {
+func NewSearchRepoTool(retriever index.Retriever, scope string, prNumber int) Tool {
 	return &simpleTool{
 		spec: ToolSpec{
 			Name:        "search_repo",
@@ -215,7 +215,7 @@ func NewSearchRepoTool(retriever index.Retriever, scope string) Tool {
 			if a.TopK > 10 {
 				a.TopK = 10
 			}
-			refs, err := retriever.Retrieve(ctx, scope, a.Query, a.TopK)
+			refs, err := retriever.Retrieve(ctx, scope, prNumber, a.Query, a.TopK)
 			if err != nil {
 				return "", fmt.Errorf("search_repo: 检索失败: %w", err)
 			}

@@ -269,7 +269,7 @@ func PostSteer(d Deps) gin.HandlerFunc {
 		if mode == "agent" {
 			reg := agent.NewRegistry()
 			scope := pr.Owner + "/" + pr.Repo
-			agent.RegisterDefaultsWithRAG(reg, p.Files, d.Retriever, scope)
+			agent.RegisterDefaultsWithRAG(reg, p.Files, d.Retriever, scope, pr.Number)
 
 			toolList := "read_file / list_dir / grep_patches"
 			hasSearchRepo := false
