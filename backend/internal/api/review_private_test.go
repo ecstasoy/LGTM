@@ -34,7 +34,12 @@ func (f *tokenFetchers) For(token string) gh.Fetcher {
 
 func postReviewAs(t *testing.T, srv *httptest.Server, sid string) (*http.Response, string) {
 	t.Helper()
-	b, _ := json.Marshal(map[string]string{"url": "https://github.com/golang/go/pull/42"})
+	return postReviewBodyAs(t, srv, sid, map[string]string{"url": "https://github.com/golang/go/pull/42"})
+}
+
+func postReviewBodyAs(t *testing.T, srv *httptest.Server, sid string, body any) (*http.Response, string) {
+	t.Helper()
+	b, _ := json.Marshal(body)
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/review", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sid})

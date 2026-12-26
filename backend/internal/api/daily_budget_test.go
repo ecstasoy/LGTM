@@ -114,3 +114,21 @@ func TestDailyBudget_SlashChargesOnceAndBlocksNextWebhook(t *testing.T) {
 		t.Fatal("webhook exceeded daily budget")
 	}
 }
+
+func TestDailyBudget_CustomModelsShareAccountLimit(t *testing.T) {
+	s := newTestStore(t)
+	sm := session.New(nil, 0)
+	srv := startTestServer(t, Deps{
+		Store: s, Sessions: sm, Fetcher: fakeFetcher{pr: samplePR()}, Models: testRegistry(),
+		DailyBudget: s.DailyBudget(5, 100),
+	})
+	sid := loginAs(t, sm, "alice")
+	res, body := postReviewBodyAs(t, srv, sid, map[string]string{"url": "pr", "model": "gpt"})
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "event: done") {
+		t.Fatalf("signed-in model override: %d %s", res.StatusCode, body)
+	}
+	res, body = postReviewBodyAs(t, srv, sid, map[string]any{"url": "pr", "stage_models": map[string]string{"risks": "gpt"}})
+	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, CodeDailyBudget) {
+		t.Fatalf("per-stage override must share the same budget: %d %s", res.StatusCode, body)
+	}
+}
