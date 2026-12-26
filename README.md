@@ -271,7 +271,7 @@ For the minimal set of deployment commands, see [`docs/DEPLOY.md`](./docs/DEPLOY
 
 ## Third-party dependencies
 
-CI uses [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 to scan incoming commits,
+On pull requests and pushes to `main`, CI uses [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 to scan incoming commits,
 including intermediate revisions. Reports redact secrets. To repeat the checks from the
 repository root with Gitleaks, Python 3 and pnpm installed, run:
 

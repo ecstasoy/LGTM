@@ -59,6 +59,8 @@ def compare(base, head):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(f"Usage: {sys.argv[0]} <base-sha> <head-sha>")
     try:
         sys.exit(compare(*sys.argv[1:]))
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
