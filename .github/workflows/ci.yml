@@ -1,4 +1,4 @@
-# Runs backend vet + tests, a backend govulncheck scan, frontend type-check + tests + build, and the deploy-decision script tests on every PR and push to main
+# Keep the security gates inside the required backend and frontend checks.
 name: CI
 
 on:
@@ -9,6 +9,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
 
 concurrency:
   # Superseded PR runs are cancelled; an in-progress run on main never is (a pending one may be replaced, and the next deploy diffs against what is live)
@@ -24,6 +27,32 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan incoming commits for secrets
+        working-directory: .
+        env:
+          GITLEAKS_CONFIG_TOML: |
+            [extend]
+            useDefault = true
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          range="$GITHUB_SHA"
+          if [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null || {
+              echo "Missing scan base $BASE_SHA" >&2
+              exit 1
+            }
+            range="$BASE_SHA..$GITHUB_SHA"
+          fi
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --ignore-gitleaks-allow \
+            --gitleaks-ignore-path /dev/null --log-opts="--no-renames --diff-merges=first-parent $range" .
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -70,11 +99,14 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 10.33.4
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -94,6 +126,12 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Check for new production dependency advisories
+        working-directory: .
+        run: |
+          python3 .github/scripts/audit-frontend_test.py
+          python3 .github/scripts/audit-frontend.py "$BASE_SHA" "$GITHUB_SHA"
 
   deploy-decision:
     name: Deploy decision script tests

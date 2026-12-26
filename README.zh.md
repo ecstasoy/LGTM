@@ -271,6 +271,10 @@ Agent 追问也是同一套思路：先把 L1/L3/L4 注入 prompt，再让工具
 
 ## 第三方依赖
 
+每次向 `main` 提交 PR 或推送代码时，CI 使用 [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 扫描所有引入的提交，包括中间提交，报告会隐藏密钥。安装 Gitleaks、Python 3 和 pnpm 后，可在仓库根目录运行[本地检查命令](./README.md#third-party-dependencies)。
+
+前端锁文件变化时，CI 按包名、版本和公告编号拦截新增的生产依赖风险。相同版本上的既有告警不会阻止本次改动。运行 `cd frontend && pnpm audit --prod` 可查看全部生产依赖告警。
+
 后端：
 
 - `gin-gonic/gin`：HTTP 路由和中间件。
