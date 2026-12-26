@@ -15,7 +15,7 @@ type stubRetriever struct {
 	refs []index.Reference
 }
 
-func (s stubRetriever) Retrieve(_ context.Context, _, _ string, _ int) ([]index.Reference, error) {
+func (s stubRetriever) Retrieve(_ context.Context, _ string, _ int, _ string, _ int) ([]index.Reference, error) {
 	return s.refs, nil
 }
 
@@ -202,9 +202,9 @@ func TestLayered_BudgetReport(t *testing.T) {
 // TestLayered_L4_ScoreThresholdDrops 验证 cosine < defaultRAGScoreThreshold 的召回不入 L4
 func TestLayered_L4_ScoreThresholdDrops(t *testing.T) {
 	b := NewLayeredBuilder(WithRetriever(stubRetriever{refs: []index.Reference{
-		{File: "other.go", Snippet: "good match", Score: 0.8, PRNumber: 76}, // 高于阈值，保留
-		{File: "noise.go", Snippet: "bad match", Score: 0.1, PRNumber: 99}, // 远低于阈值，过滤
-		{File: "weak.go", Snippet: "weak match", Score: 0.2, PRNumber: 88}, // 同上
+		{File: "other.go", Snippet: "good match", Score: 0.8, PRNumber: 42}, // 高于阈值，保留
+		{File: "noise.go", Snippet: "bad match", Score: 0.1},                // 远低于阈值，过滤
+		{File: "weak.go", Snippet: "weak match", Score: 0.2},                // 同上
 	}}))
 	pr := newPR([]github.File{{Path: "a.go", Patch: "small"}})
 	ctx, err := b.Build(context.Background(), pr)
@@ -217,7 +217,7 @@ func TestLayered_L4_ScoreThresholdDrops(t *testing.T) {
 	if ctx.L4References[0].File != "other.go" {
 		t.Errorf("expected other.go, got %s", ctx.L4References[0].File)
 	}
-	if ctx.L4References[0].PRNumber != 76 {
+	if ctx.L4References[0].PRNumber != 42 {
 		t.Errorf("PRNumber 未保留: %d", ctx.L4References[0].PRNumber)
 	}
 }
@@ -225,8 +225,8 @@ func TestLayered_L4_ScoreThresholdDrops(t *testing.T) {
 // TestLayered_L4_DedupesL2Paths 验证 L4 召回的 path 若已在 L2 出现则跳过
 func TestLayered_L4_DedupesL2Paths(t *testing.T) {
 	b := NewLayeredBuilder(WithRetriever(stubRetriever{refs: []index.Reference{
-		{File: "a.go", Snippet: "from same PR", Score: 0.9, PRNumber: 42},  // 应被 L2 去重过滤
-		{File: "other.go", Snippet: "cross-file", Score: 0.7, PRNumber: 76}, // 保留
+		{File: "a.go", Snippet: "from same PR", Score: 0.9, PRNumber: 42}, // 应被 L2 去重过滤
+		{File: "other.go", Snippet: "cross-file", Score: 0.7},             // 保留
 	}}))
 	pr := newPR([]github.File{
 		{Path: "a.go", Patch: "this is in L2"}, // 同 path 会进 L2

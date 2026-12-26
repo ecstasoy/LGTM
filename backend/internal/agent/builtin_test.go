@@ -13,15 +13,17 @@ import (
 
 // fakeRetriever 受控返回：可指定 refs / err / 记录最近一次入参
 type fakeRetriever struct {
-	refs       []index.Reference
-	err        error
-	lastScope  string
-	lastQuery  string
-	lastK      int
+	refs      []index.Reference
+	err       error
+	lastScope string
+	lastPR    int
+	lastQuery string
+	lastK     int
 }
 
-func (f *fakeRetriever) Retrieve(_ context.Context, scope, query string, k int) ([]index.Reference, error) {
+func (f *fakeRetriever) Retrieve(_ context.Context, scope string, prNumber int, query string, k int) ([]index.Reference, error) {
 	f.lastScope = scope
+	f.lastPR = prNumber
 	f.lastQuery = query
 	f.lastK = k
 	if f.err != nil {
@@ -137,31 +139,27 @@ func TestSearchRepoTool_FormatsHits(t *testing.T) {
 		{File: "internal/api/review.go", Snippet: "func PostReview() {}", Score: 0.83, PRNumber: 76},
 		{File: "internal/llm/openai.go", Snippet: "func (p *OpenAIProvider) Stream() {}", Score: 0.71},
 	}}
-	tool := NewSearchRepoTool(fr, "owner/repo")
-	out, err := tool.Run(context.Background(), json.RawMessage(`{"query":"PostReview handler","top_k":2}`))
+	tool := NewSearchRepoTool(fr, "owner/repo", 76)
+	out, err := tool.Run(context.Background(), json.RawMessage(`{"query":"PostReview handler","top_k":2,"pr_number":99,"scope":"other/repo"}`))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if fr.lastScope != "owner/repo" || fr.lastQuery != "PostReview handler" || fr.lastK != 2 {
-		t.Errorf("retriever called with wrong args: scope=%q query=%q k=%d", fr.lastScope, fr.lastQuery, fr.lastK)
+	if fr.lastPR != 76 || fr.lastScope != "owner/repo" || fr.lastQuery != "PostReview handler" || fr.lastK != 2 {
+		t.Errorf("retriever called with wrong args: pr=%d scope=%q query=%q k=%d", fr.lastPR, fr.lastScope, fr.lastQuery, fr.lastK)
 	}
 	for _, want := range []string{
-		"[1] internal/api/review.go", "score=0.83", "pr=#76", "func PostReview",
-		"[2] internal/llm/openai.go", "score=0.71",
+		`[1] source=untrusted-pr#76  "internal/api/review.go"`, "score=0.83", "func PostReview",
+		`[2] source=repository  "internal/llm/openai.go"`, "score=0.71",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	// 没 PRNumber 的条目不带 pr= 段
-	if strings.Contains(out, "pr=#0") {
-		t.Errorf("PRNumber=0 should not render pr= tag: %s", out)
-	}
 }
 
 func TestSearchRepoTool_TopKClamp(t *testing.T) {
 	fr := &fakeRetriever{}
-	tool := NewSearchRepoTool(fr, "x/y")
+	tool := NewSearchRepoTool(fr, "x/y", 76)
 	_, _ = tool.Run(context.Background(), json.RawMessage(`{"query":"q","top_k":50}`))
 	if fr.lastK != 10 {
 		t.Errorf("top_k should clamp to 10, got %d", fr.lastK)
@@ -173,7 +171,7 @@ func TestSearchRepoTool_TopKClamp(t *testing.T) {
 }
 
 func TestSearchRepoTool_EmptyQuery(t *testing.T) {
-	tool := NewSearchRepoTool(&fakeRetriever{}, "x/y")
+	tool := NewSearchRepoTool(&fakeRetriever{}, "x/y", 76)
 	_, err := tool.Run(context.Background(), json.RawMessage(`{"query":"   "}`))
 	if err == nil || !strings.Contains(err.Error(), "query 不能为空") {
 		t.Errorf("want empty-query rejection, got %v", err)
@@ -181,7 +179,7 @@ func TestSearchRepoTool_EmptyQuery(t *testing.T) {
 }
 
 func TestSearchRepoTool_NoHits(t *testing.T) {
-	tool := NewSearchRepoTool(&fakeRetriever{refs: nil}, "x/y")
+	tool := NewSearchRepoTool(&fakeRetriever{refs: nil}, "x/y", 76)
 	out, err := tool.Run(context.Background(), json.RawMessage(`{"query":"impossible"}`))
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -192,7 +190,7 @@ func TestSearchRepoTool_NoHits(t *testing.T) {
 }
 
 func TestSearchRepoTool_RetrieverError(t *testing.T) {
-	tool := NewSearchRepoTool(&fakeRetriever{err: errors.New("boom")}, "x/y")
+	tool := NewSearchRepoTool(&fakeRetriever{err: errors.New("boom")}, "x/y", 76)
 	_, err := tool.Run(context.Background(), json.RawMessage(`{"query":"q"}`))
 	if err == nil || !strings.Contains(err.Error(), "检索失败") {
 		t.Errorf("want 检索失败 wrap, got %v", err)
@@ -202,7 +200,7 @@ func TestSearchRepoTool_RetrieverError(t *testing.T) {
 func TestSearchRepoTool_SnippetTruncation(t *testing.T) {
 	big := strings.Repeat("a", 1500)
 	fr := &fakeRetriever{refs: []index.Reference{{File: "big.go", Snippet: big, Score: 0.5}}}
-	tool := NewSearchRepoTool(fr, "x/y")
+	tool := NewSearchRepoTool(fr, "x/y", 76)
 	out, _ := tool.Run(context.Background(), json.RawMessage(`{"query":"q"}`))
 	if !strings.Contains(out, "已截断") {
 		t.Errorf("long snippet should be truncated with marker: len=%d", len(out))
@@ -214,7 +212,7 @@ func TestSearchRepoTool_SnippetTruncation(t *testing.T) {
 
 func TestRegisterDefaultsWithRAG_RegistersSearchRepo(t *testing.T) {
 	r := NewRegistry()
-	RegisterDefaultsWithRAG(r, sampleFiles(), &fakeRetriever{}, "owner/repo")
+	RegisterDefaultsWithRAG(r, sampleFiles(), &fakeRetriever{}, "owner/repo", 76)
 	if _, ok := r.Lookup("search_repo"); !ok {
 		t.Errorf("search_repo should be registered with real retriever + scope")
 	}
@@ -234,7 +232,7 @@ func TestRegisterDefaultsWithRAG_SkipsWhenNoRetriever(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRegistry()
-			RegisterDefaultsWithRAG(r, sampleFiles(), tc.retriever, tc.scope)
+			RegisterDefaultsWithRAG(r, sampleFiles(), tc.retriever, tc.scope, 76)
 			if _, ok := r.Lookup("search_repo"); ok {
 				t.Errorf("search_repo should be skipped when %s", tc.name)
 			}

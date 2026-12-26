@@ -128,9 +128,9 @@ EMBEDDING_MODEL=text-embedding-3-small
 RAG_DB_PATH=./data/rag.db
 ```
 
-At runtime the PR's patch is split into per-hunk chunks and written to `rag.db`. That accumulates context from PRs previously reviewed in the same repository, but it is not a full repository index.
+The server stores each diff hunk in `rag.db` under its repository and PR number. Reviews and `search_repo` can retrieve only the repository index and the current PR’s hunks. Each result identifies its source.
 
-To index an entire local repository up front, run:
+Run the offline indexer from a clean checkout of the trusted base branch. It treats every file it indexes as repository code.
 
 ```bash
 cd backend
@@ -138,6 +138,14 @@ go run ./cmd/indexrepo --scope ecstasoy/LGTM --dir .. --db ./data/rag.db --env .
 ```
 
 Container deployments have one more path: `backend/entrypoint.sh` runs `/app/indexrepo` in the background to pre-index the whole repository whenever `RAG_SCOPE` is non-empty and `/app/src` exists. The Fly configuration already sets `RAG_SCOPE` for this repository.
+
+**Upgrading an existing index.** The new server reads only `scoped_chunks`. It ignores the old `chunks` table because some rows have no reliable source. Rebuild each repository with the updated indexer above. Until it finishes, repository results may be incomplete. Check the indexer log for failed batches.
+
+After all old processes have stopped and you have verified the rebuild, you can remove the legacy table. Run this from `backend/` with the path to your RAG database. This deletes all legacy chunks across all repositories. Never copy them into `scoped_chunks`.
+
+```sh
+sqlite3 ./data/rag.db 'DROP TABLE IF EXISTS chunks;'
+```
 
 ## API overview
 
@@ -214,7 +222,7 @@ Context has four layers today:
 | L1 | PR meta | Title, body, author, labels, branches, file statistics, CI checks, added and deleted lines per file |
 | L2 | PR diff | The patch hunks of every changed file; full file text is not fetched today |
 | L3 | Project conventions | `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, or `AGENTS.md` at the PR head |
-| L4 | RAG recall | Code chunks under the same `owner/repo` scope in SQLite, from offline indexing or PR hunks written by past reviews |
+| L4 | RAG recall | Code chunks under the same `owner/repo` scope in SQLite, from offline indexing or the current PR |
 
 The budget logic lives in [`backend/internal/prctx/layered.go`](./backend/internal/prctx/layered.go):
 

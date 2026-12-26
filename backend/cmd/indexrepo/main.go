@@ -10,7 +10,7 @@
 //	    --db ./data/rag.db
 //
 // embedder 配置走 .env（同 server）：EMBEDDING_PROVIDER / _API_KEY / _BASE_URL / _MODEL
-// PRNumber=0 标记离线索引（runtime PR 索引带 PR 号；前端模板 if gt .PRNumber 0 区分显示）
+// PRNumber=0 标记仓库索引，只应索引可信的工作目录。
 package main
 
 import (
@@ -136,7 +136,7 @@ func main() {
 		end := min(i+batchSize, len(chunks))
 		batch := chunks[i:end]
 		// retry 2 次：容器 boot 时跟 server 共享 rag.db，前几个 batch 可能撞 SQLite
-		// 初始化 race（CREATE TABLE / pragma migration）；重试覆盖瞬态错误
+		// 初始化 race（CREATE TABLE）；重试覆盖瞬态错误
 		var err error
 		for attempt := 0; attempt < 3; attempt++ {
 			if err = rt.UpsertMany(ctx, *scope, batch); err == nil {
@@ -210,7 +210,7 @@ func scanRepo(repoDir string) ([]index.IndexerChunk, int, int, error) {
 				Path:     rel,
 				Idx:      idx,
 				Content:  piece,
-				PRNumber: 0, // 0 表示离线索引；前端 prompt 模板会因此不显示「来自 PR」前缀
+				PRNumber: 0, // 离线仓库索引
 			})
 		}
 		fileCount++

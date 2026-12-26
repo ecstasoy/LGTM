@@ -9,6 +9,7 @@ import (
 
 	gh "github.com/ecstasoy/LGTM/backend/internal/github"
 	"github.com/ecstasoy/LGTM/backend/internal/index"
+	"github.com/ecstasoy/LGTM/backend/internal/prctx"
 )
 
 // stubIndexer records UpsertMany calls so chunk contents can be asserted
@@ -179,5 +180,46 @@ func TestIndexPRChunks_UpsertErrorDoesNotPanic(t *testing.T) {
 	indexPRChunks(context.Background(), idx, pr) // should swallow the error
 	if idx.calls != 1 {
 		t.Fatalf("expected 1 call even on err, got %d", idx.calls)
+	}
+}
+
+func TestIndexPRChunks_RequiresPositivePRNumber(t *testing.T) {
+	idx := &stubIndexer{}
+	for _, number := range []int{0, -1} {
+		indexPRChunks(context.Background(), idx, gh.PullRequest{
+			Owner: "o", Repo: "r", Number: number,
+			Files: []gh.File{{Path: "a.go", Patch: "diff"}},
+		})
+	}
+	if idx.calls != 0 {
+		t.Fatal("indexed a patch without a valid PR number")
+	}
+}
+
+func TestIndexPRChunks_OtherPRsDoNotChangeReviewContext(t *testing.T) {
+	ctx := context.Background()
+	r, err := index.NewSQLiteRetriever(":memory:", index.NewMockEmbedder())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.UpsertMany(ctx, "O/R", []index.IndexerChunk{{Path: "a.go", Content: "repository code"}}); err != nil {
+		t.Fatal(err)
+	}
+	builder := prctx.NewLayeredBuilder(prctx.WithRetriever(r))
+	review := gh.PullRequest{Owner: "o", Repo: "r", Number: 3}
+	for _, pr := range []gh.PullRequest{
+		{Owner: "o", Repo: "r", Number: 1, Files: []gh.File{{Path: "a.go", Patch: "first change"}}},
+		{Owner: "o", Repo: "r", Number: 2, Files: []gh.File{{Path: "a.go", Patch: "second change"}}},
+	} {
+		indexPRChunks(ctx, r, pr)
+		got, err := builder.BuildWith(ctx, review, prctx.BuildOptions{RAGQuery: "repository code"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs := got.L4References
+		if len(refs) != 1 || refs[0].PRNumber != 0 || refs[0].Snippet != "repository code" {
+			t.Errorf("after indexing PR #%d, PR #3 got %+v", pr.Number, refs)
+		}
 	}
 }

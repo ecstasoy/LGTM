@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"testing"
 )
@@ -29,7 +30,7 @@ func TestSQLiteRetriever_UpsertAndRetrieve(t *testing.T) {
 		t.Fatalf("upsert: %v", err)
 	}
 	// query 跟某 chunk 完全一样 → 它自己 cosine=1 排第一
-	hits, err := r.Retrieve(ctx, "owner/repo", "package util\nfunc Add(a, b int) int { return a + b }", 2)
+	hits, err := r.Retrieve(ctx, "owner/repo", 0, "package util\nfunc Add(a, b int) int { return a + b }", 2)
 	if err != nil {
 		t.Fatalf("retrieve: %v", err)
 	}
@@ -47,8 +48,8 @@ func TestSQLiteRetriever_ScopeIsolation(t *testing.T) {
 	_ = r.UpsertMany(ctx, "alice/foo", []Chunk{{Path: "x.go", Idx: 0, Content: "shared content"}})
 	_ = r.UpsertMany(ctx, "bob/bar", []Chunk{{Path: "y.go", Idx: 0, Content: "shared content"}})
 
-	a, _ := r.Retrieve(ctx, "alice/foo", "shared content", 5)
-	b, _ := r.Retrieve(ctx, "bob/bar", "shared content", 5)
+	a, _ := r.Retrieve(ctx, "alice/foo", 0, "shared content", 5)
+	b, _ := r.Retrieve(ctx, "bob/bar", 0, "shared content", 5)
 	if len(a) != 1 || a[0].File != "x.go" {
 		t.Errorf("alice scope leaked: %+v", a)
 	}
@@ -63,7 +64,7 @@ func TestSQLiteRetriever_UpsertConflictOverwrites(t *testing.T) {
 	_ = r.UpsertMany(ctx, "s", []Chunk{{Path: "a.go", Idx: 0, Content: "version one"}})
 	_ = r.UpsertMany(ctx, "s", []Chunk{{Path: "a.go", Idx: 0, Content: "version two"}})
 
-	hits, _ := r.Retrieve(ctx, "s", "version two", 5)
+	hits, _ := r.Retrieve(ctx, "s", 0, "version two", 5)
 	if len(hits) != 1 {
 		t.Fatalf("want 1 hit (overwrite), got %d", len(hits))
 	}
@@ -74,7 +75,7 @@ func TestSQLiteRetriever_UpsertConflictOverwrites(t *testing.T) {
 
 func TestSQLiteRetriever_EmptyQuery(t *testing.T) {
 	r := newRetrieverWithMock(t)
-	hits, err := r.Retrieve(context.Background(), "s", "", 5)
+	hits, err := r.Retrieve(context.Background(), "s", 0, "", 5)
 	if err != nil || hits != nil {
 		t.Errorf("empty query should return (nil,nil); got=(%v,%v)", hits, err)
 	}
@@ -88,7 +89,7 @@ func TestSQLiteRetriever_KCapping(t *testing.T) {
 			{Path: "f.go", Idx: i, Content: "chunk content " + string(rune('a'+i))},
 		})
 	}
-	hits, _ := r.Retrieve(ctx, "s", "chunk content x", 3)
+	hits, _ := r.Retrieve(ctx, "s", 0, "chunk content x", 3)
 	if len(hits) != 3 {
 		t.Errorf("want k=3, got %d", len(hits))
 	}
@@ -110,34 +111,38 @@ func TestEncodeDecodeVec_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestSQLiteRetriever_PRNumberRoundTrip 验证 IndexerChunk.PRNumber 写入 + Retrieve 读回。
-// LLM prompt 依赖此字段显示「来自 PR #X」让 agent 能引用其他 PR 的代码。
-func TestSQLiteRetriever_PRNumberRoundTrip(t *testing.T) {
+func TestSQLiteRetriever_OnlyRanksRepositoryAndCurrentPR(t *testing.T) {
 	r := newRetrieverWithMock(t)
 	ctx := context.Background()
 	if err := r.UpsertMany(ctx, "o/r", []Chunk{
-		{Path: "a.go", Idx: 0, Content: "from PR 76", PRNumber: 76},
-		{Path: "b.go", Idx: 0, Content: "from PR 80", PRNumber: 80},
-		{Path: "c.go", Idx: 0, Content: "unknown origin"}, // PRNumber=0 测兼容
+		{Path: "a.go", Content: "repo"},
+		{Path: "a.go", Content: "first", PRNumber: 1},
+		{Path: "a.go", Content: "second", PRNumber: 2},
+		{Path: "a.go", Content: "updated", PRNumber: 1},
 	}); err != nil {
-		t.Fatalf("upsert: %v", err)
+		t.Fatal(err)
 	}
-	hits, err := r.Retrieve(ctx, "o/r", "from PR 76", 3)
-	if err != nil {
-		t.Fatalf("retrieve: %v", err)
-	}
-	byFile := map[string]Reference{}
-	for _, h := range hits {
-		byFile[h.File] = h
-	}
-	if byFile["a.go"].PRNumber != 76 {
-		t.Errorf("a.go PRNumber = %d, want 76", byFile["a.go"].PRNumber)
-	}
-	if byFile["b.go"].PRNumber != 80 {
-		t.Errorf("b.go PRNumber = %d, want 80", byFile["b.go"].PRNumber)
-	}
-	if byFile["c.go"].PRNumber != 0 {
-		t.Errorf("c.go PRNumber = %d, want 0 (unknown origin)", byFile["c.go"].PRNumber)
+	for _, tc := range []struct {
+		pr   int
+		want map[int]string
+	}{
+		{0, map[int]string{0: "repo"}},
+		{1, map[int]string{0: "repo", 1: "updated"}},
+		{2, map[int]string{0: "repo", 2: "second"}},
+		{3, map[int]string{0: "repo"}},
+	} {
+		// The exact match from PR #2 must not use up a top-K slot in other reviews.
+		hits, err := r.Retrieve(ctx, "O/R", tc.pr, "second", len(tc.want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[int]string)
+		for _, hit := range hits {
+			got[hit.PRNumber] = hit.Snippet
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("PR #%d: got %v, want %v", tc.pr, got, tc.want)
+		}
 	}
 }
 
@@ -158,7 +163,7 @@ func TestSQLiteRetriever_ScopeCaseInsensitive(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	hits, err := r.Retrieve(ctx, "ecstasoy/lgtm", "package main\nfunc main() {}", 4)
+	hits, err := r.Retrieve(ctx, "ecstasoy/lgtm", 0, "package main\nfunc main() {}", 4)
 	if err != nil {
 		t.Fatalf("retrieve: %v", err)
 	}
@@ -167,38 +172,41 @@ func TestSQLiteRetriever_ScopeCaseInsensitive(t *testing.T) {
 	}
 }
 
-// 回归：旧库里大小写不一致的 scope（修复前写入），打开时应折叠成小写。
-func TestSQLiteRetriever_MigratesMixedCaseScopeOnOpen(t *testing.T) {
+func TestSQLiteRetriever_IgnoresLegacyChunksAcrossReopens(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rag.db")
-
-	// 裸 DB 塞一条大写 scope 旧数据（绕过 UpsertMany 的归一化）
 	seed, err := sql.Open("sqlite3", path)
 	if err != nil {
-		t.Fatalf("open seed: %v", err)
+		t.Fatal(err)
 	}
-	if _, err := seed.Exec(retrieverSchema); err != nil {
-		t.Fatalf("schema: %v", err)
-	}
-	blob := encodeVec([]float32{1, 0, 0})
-	if _, err := seed.Exec(
-		`INSERT INTO chunks(scope, path, idx, content, embedding) VALUES(?,?,?,?,?)`,
-		"Ecstasoy/LGTM", "a.go", 0, "hello", blob,
-	); err != nil {
-		t.Fatalf("seed insert: %v", err)
-	}
-	_ = seed.Close()
-
-	r, err := NewSQLiteRetriever(path, NewMockEmbedder())
+	_, err = seed.Exec(`
+		CREATE TABLE chunks (scope TEXT, path TEXT, idx INTEGER, content TEXT,
+			embedding BLOB, pr_number INTEGER DEFAULT 0, PRIMARY KEY(scope, path, idx));
+		INSERT INTO chunks VALUES ('o/r', 'a.go', 0, 'unknown origin', x'00000000', 0),
+		                          ('o/r', 'b.go', 0, 'old PR', x'00000000', 1);`)
 	if err != nil {
-		t.Fatalf("new: %v", err)
+		t.Fatal(err)
 	}
-	defer r.Close()
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	var scope string
-	if err := r.db.QueryRow(`SELECT DISTINCT scope FROM chunks`).Scan(&scope); err != nil {
-		t.Fatalf("select scope: %v", err)
-	}
-	if scope != "ecstasoy/lgtm" {
-		t.Errorf("scope not lowercased on open: got %q", scope)
+	ctx := context.Background()
+	for i := range 2 {
+		r, err := NewSQLiteRetriever(path, NewMockEmbedder())
+		if err != nil {
+			t.Fatal(err)
+		}
+		hits, err := r.Retrieve(ctx, "o/r", 1, "fresh", 5)
+		if err != nil || len(hits) != i || (i == 1 && hits[0].Snippet != "fresh") {
+			t.Fatalf("open %d: hits=%+v err=%v", i, hits, err)
+		}
+		if i == 0 {
+			if err := r.UpsertMany(ctx, "O/R", []Chunk{{Path: "a.go", Content: "fresh"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

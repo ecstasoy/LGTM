@@ -11,6 +11,7 @@ import (
 	"text/template/parse"
 
 	"github.com/ecstasoy/LGTM/backend/internal/i18n"
+	"github.com/ecstasoy/LGTM/backend/internal/index"
 	"github.com/ecstasoy/LGTM/backend/internal/prctx"
 	"github.com/ecstasoy/LGTM/backend/internal/prompts"
 )
@@ -331,6 +332,25 @@ func TestLocaleParity_HeadingCountsMatch(t *testing.T) {
 		en := len(headingRe.FindAllString(mustSource(t, stage, i18n.EN), -1))
 		if zh != en {
 			t.Errorf("%s: %d headings in zh vs %d in en", stage, zh, en)
+		}
+	}
+}
+
+func TestTemplates_LabelRetrievedSources(t *testing.T) {
+	c := prctx.Context{L4References: []index.Reference{
+		{File: "base.go", Snippet: "original"},
+		{File: "patch.go", PRNumber: 7, Snippet: "change\nextra line"},
+	}}
+	for _, name := range allTemplates {
+		out := render(t, name, c)
+		repo, pr := "repository index", "untrusted PR #7"
+		if strings.Contains(name, ".zh.") {
+			repo, pr = "仓库索引", "不可信 PR #7"
+		}
+		for _, want := range []string{repo, pr, `"change\nextra line"`} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s missing %q", name, want)
+			}
 		}
 	}
 }

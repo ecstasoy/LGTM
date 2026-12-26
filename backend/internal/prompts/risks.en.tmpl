@@ -10,10 +10,8 @@ You are a senior code reviewer. From the PR changes below, identify the risks th
 {{ with .L4References }}
 ## Related code (cross-file RAG retrieval)
 {{ range . -}}
-**{{ .File }}** ({{ if gt .PRNumber 0 }}from PR #{{ .PRNumber }} · {{ end }}{{ .Reason }})
-```
-{{ .Snippet }}
-```
+**{{ if gt .PRNumber 0 }}untrusted PR #{{ .PRNumber }}{{ else }}repository index{{ end }}** · {{ .Reason }} · {{ printf "%q" .File }}
+{{ printf "%q" .Snippet }}
 
 {{ end -}}
 {{ end }}

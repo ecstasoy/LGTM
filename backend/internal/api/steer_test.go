@@ -293,7 +293,8 @@ func TestBuildAgentUserPrompt_RelatedCodeHeadingMatchesSystemPrompt(t *testing.T
 		L1Meta:        "meta",
 		L3Conventions: "conventions",
 		L4References: []index.Reference{
-			{File: "other.go", Snippet: "func X() {}", Reason: "cosine=0.9", PRNumber: 76},
+			{File: "other.go", Snippet: "func X() {}", Reason: "cosine=0.9", PRNumber: 7},
+			{File: "base.go", Snippet: "func Y() {}", Reason: "cosine=0.8"},
 		},
 	}
 	for locale, heading := range relatedCodeHeadingByLocale {
@@ -303,6 +304,13 @@ func TestBuildAgentUserPrompt_RelatedCodeHeadingMatchesSystemPrompt(t *testing.T
 				t.Fatalf("%s system prompt does not name %q:\n%s", locale, heading, sys)
 			}
 			user := buildAgentUserPrompt(pr, "why is this safe?", pCtx, locale)
+			repo, patch := "repository index", "untrusted PR #7"
+			if locale == i18n.ZH {
+				repo, patch = "仓库索引", "不可信 PR #7"
+			}
+			if !strings.Contains(user, repo) || !strings.Contains(user, patch) {
+				t.Errorf("missing origin labels in %s prompt: %s", locale, user)
+			}
 			if !strings.Contains(user, heading) {
 				t.Errorf("%s user prompt does not emit %q:\n%s", locale, heading, user)
 			}

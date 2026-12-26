@@ -10,10 +10,8 @@
 {{ with .L4References }}
 ## 相关代码（跨文件 RAG 检索）
 {{ range . -}}
-**{{ .File }}**（{{ if gt .PRNumber 0 }}来自 PR #{{ .PRNumber }} · {{ end }}{{ .Reason }}）
-```
-{{ .Snippet }}
-```
+**{{ if gt .PRNumber 0 }}不可信 PR #{{ .PRNumber }}{{ else }}仓库索引{{ end }}** · {{ .Reason }} · {{ printf "%q" .File }}
+{{ printf "%q" .Snippet }}
 
 {{ end -}}
 {{ end }}
