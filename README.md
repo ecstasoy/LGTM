@@ -271,6 +271,20 @@ For the minimal set of deployment commands, see [`docs/DEPLOY.md`](./docs/DEPLOY
 
 ## Third-party dependencies
 
+CI uses [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 to scan incoming commits,
+including intermediate revisions. Reports redact secrets. To repeat the checks from the
+repository root with Gitleaks, Python 3 and pnpm installed, run:
+
+```sh
+base=$(git merge-base origin/main HEAD)
+GITLEAKS_CONFIG_TOML=$'[extend]\nuseDefault = true' gitleaks git --redact --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null --log-opts="--no-renames --diff-merges=first-parent $base..HEAD" .
+python3 .github/scripts/audit-frontend.py "$base" HEAD
+```
+
+When the frontend lockfile changes, CI blocks new production findings by package,
+version and advisory. Existing findings on the same version do not block the change.
+Run `cd frontend && pnpm audit --prod` to see the full backlog.
+
 Backend:
 
 - `gin-gonic/gin`: HTTP routing and middleware.
