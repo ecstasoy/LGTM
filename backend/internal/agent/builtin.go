@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	gh "github.com/ecstasoy/LGTM/backend/internal/github"
 	"github.com/ecstasoy/LGTM/backend/internal/index"
@@ -189,6 +190,8 @@ func RegisterDefaultsWithRAG(r *Registry, files []gh.File, retriever index.Retri
 // 仓库和 PR 号在构造时绑定，不能由模型指定。
 // 返回每条 chunk 的 来源 / file / score + 截断后的内容。
 func NewSearchRepoTool(retriever index.Retriever, scope string, prNumber int) Tool {
+	// A single agent step can request several tools. This instance lasts one follow-up.
+	var searches atomic.Int64
 	return &simpleTool{
 		spec: ToolSpec{
 			Name:        "search_repo",
@@ -214,6 +217,12 @@ func NewSearchRepoTool(retriever index.Retriever, scope string, prNumber int) To
 			}
 			if a.TopK > 10 {
 				a.TopK = 10
+			}
+			if len(a.Query) > 1024 {
+				return "", errors.New("search_repo: query exceeds 1024 bytes")
+			}
+			if searches.Add(1) > 8 {
+				return "", errors.New("search_repo: search limit reached for this follow-up")
 			}
 			refs, err := retriever.Retrieve(ctx, scope, prNumber, a.Query, a.TopK)
 			if err != nil {

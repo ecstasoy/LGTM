@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	gh "github.com/ecstasoy/LGTM/backend/internal/github"
 	"github.com/ecstasoy/LGTM/backend/internal/index"
@@ -83,8 +85,8 @@ func TestIndexPRChunks_HappyPath(t *testing.T) {
 }
 
 func TestIndexPRChunks_TruncatesLongPatch(t *testing.T) {
-	// a patch past indexMaxChunkChars is truncated, which keeps the embedding token limit from erroring
-	long := strings.Repeat("x", indexMaxChunkChars+500)
+	// a patch past indexMaxChunkBytes is truncated, which keeps the embedding token limit from erroring
+	long := strings.Repeat("x", indexMaxChunkBytes+500)
 	idx := &stubIndexer{}
 	pr := gh.PullRequest{
 		Owner: "o", Repo: "r", Number: 1,
@@ -95,8 +97,8 @@ func TestIndexPRChunks_TruncatesLongPatch(t *testing.T) {
 		t.Fatalf("expected 1 UpsertMany call, got %d", idx.calls)
 	}
 	got := idx.chunks[0][0].Content
-	if len(got) != indexMaxChunkChars {
-		t.Fatalf("content length = %d, want %d", len(got), indexMaxChunkChars)
+	if len(got) != indexMaxChunkBytes {
+		t.Fatalf("content length = %d, want %d", len(got), indexMaxChunkBytes)
 	}
 }
 
@@ -221,5 +223,42 @@ func TestIndexPRChunks_OtherPRsDoNotChangeReviewContext(t *testing.T) {
 		if len(refs) != 1 || refs[0].PRNumber != 0 || refs[0].Snippet != "repository code" {
 			t.Errorf("after indexing PR #%d, PR #3 got %+v", pr.Number, refs)
 		}
+	}
+}
+
+func TestIndexPRChunks_BoundsEmbeddingBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		files      int
+		patch      string
+		wantChunks int
+		wantBytes  int
+	}{
+		{"files", 55, "x", 50, 50},
+		{"hunks", 1, strings.Repeat("@@ x\n", 120), 100, 400},
+		{"total bytes", 20, strings.Repeat("x", 8000), 8, 64000},
+		{"UTF-8 boundary", 1, strings.Repeat("问", 3000), 1, 7998},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := &stubIndexer{}
+			pr := gh.PullRequest{Owner: "o", Repo: "r", Number: 1}
+			for i := range tc.files {
+				pr.Files = append(pr.Files, gh.File{Path: fmt.Sprintf("%d.go", i), Patch: tc.patch})
+			}
+			indexPRChunks(t.Context(), idx, pr)
+			if idx.calls != 1 || len(idx.chunks[0]) != tc.wantChunks {
+				t.Fatalf("want %d chunks in one batch, calls=%d", tc.wantChunks, idx.calls)
+			}
+			size := 0
+			for _, ch := range idx.chunks[0] {
+				if !utf8.ValidString(ch.Content) {
+					t.Fatal("split a UTF-8 character")
+				}
+				size += len(ch.Content)
+			}
+			if size != tc.wantBytes {
+				t.Fatalf("got %d bytes, want %d", size, tc.wantBytes)
+			}
+		})
 	}
 }

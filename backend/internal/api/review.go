@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,9 +24,23 @@ import (
 	"github.com/ecstasoy/LGTM/backend/internal/store"
 )
 
-// indexMaxChunkChars caps a single chunk's content length; anything longer is truncated
-// most embedding models cap around 8192 tokens ≈ 30K chars, so leave headroom
-const indexMaxChunkChars = 8000
+// Bound embedding input independently of the review's diff/context budget.
+const (
+	indexMaxFiles      = 50
+	indexMaxHunks      = 100
+	indexMaxBytes      = 64000
+	indexMaxChunkBytes = 8000
+)
+
+func prefixBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
 
 // splitPatchToHunks splits a unified diff patch at each `@@ ` hunk header; every fragment starts with @@
 // with no @@ header (rare: post-merge preprocessing) it falls back to the whole patch as one hunk
@@ -65,16 +80,27 @@ func indexPRChunks(ctx context.Context, idx index.Indexer, pr gh.PullRequest) {
 	if _, isNoop := idx.(index.NoopIndexer); isNoop {
 		return
 	}
-	chunks := make([]index.IndexerChunk, 0, len(pr.Files))
+	chunks := make([]index.IndexerChunk, 0, min(len(pr.Files), indexMaxHunks))
+	remaining, files := indexMaxBytes, 0
+filesLoop:
 	for _, f := range pr.Files {
+		if files == indexMaxFiles || remaining == 0 || len(chunks) == indexMaxHunks {
+			break
+		}
 		if f.Patch == "" {
 			continue
 		}
-		for hi, hunk := range splitPatchToHunks(f.Patch) {
-			content := hunk
-			if len(content) > indexMaxChunkChars {
-				content = content[:indexMaxChunkChars]
+		files++
+		// Bound the work of splitting a large patch as well as the outgoing batch.
+		for hi, hunk := range splitPatchToHunks(prefixBytes(f.Patch, remaining)) {
+			if len(chunks) == indexMaxHunks || remaining == 0 {
+				break filesLoop
 			}
+			content := prefixBytes(hunk, min(indexMaxChunkBytes, remaining))
+			if content == "" {
+				continue
+			}
+			remaining -= len(content)
 			chunks = append(chunks, index.IndexerChunk{
 				Path:     f.Path,
 				Idx:      hi,
@@ -91,7 +117,7 @@ func indexPRChunks(ctx context.Context, idx index.Indexer, pr gh.PullRequest) {
 		slog.Warn("index PR chunks failed; review proceeds without fresh L4", "scope", scope, "err", err)
 		return
 	}
-	slog.Info("indexed PR chunks", "scope", scope, "files", len(pr.Files), "chunks", len(chunks))
+	slog.Info("indexed PR chunks", "scope", scope, "files", files, "chunks", len(chunks), "bytes", indexMaxBytes-remaining)
 }
 
 // effectiveDefaultLocale returns d.DefaultLocale normalized, falling back to i18n.ZH when it is unset or
