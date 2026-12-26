@@ -71,7 +71,7 @@ curl -N -X POST http://localhost:8080/api/review \
   -d '{"url":"https://github.com/ecstasoy/LGTM/pull/93"}'
 ```
 
-前端落地页目前默认有登录门槛。如果本地没有配置 GitHub OAuth，可以直接打开流式页测试 UI：
+未登录也能评审公开 PR。也可以直接打开流式页测试 UI。
 
 ```text
 http://localhost:3000/review/streaming?url=https%3A%2F%2Fgithub.com%2Fecstasoy%2FLGTM%2Fpull%2F93
@@ -93,6 +93,16 @@ RAG_DB_PATH=./data/rag.db
 ```
 
 `openai` provider 调的是 OpenAI-compatible `/v1/chat/completions`。DeepSeek、OpenAI、Kimi、通义这类兼容接口都可以通过 `OPENAI_BASE_URL` 和 `LLM_MODEL` 切换。`GITHUB_TOKEN` 可选，但不填会走 GitHub 匿名限流，公开仓库也容易超过 60 req/h 的速率上限。请用 fine-grained token，Repository access 选 "Public repositories (read-only)"，不加任何额外权限。不要让它能读私有仓库：私有 PR 用登录用户自己的 token 读取，webhook 评审用 GitHub App 的 installation token 读取。
+
+### 每日评审额度
+
+登录后才能选择非默认模型，也只能对自己账号下保存的评审追问。匿名评审只读。每条追问最多 2,000 个 Unicode 码点，计入提示词预算。
+
+`LLM_DAILY_CALLS_PER_USER` 默认每个 GitHub 账号每天 100 次，所有匿名访客另共用一份相同额度。`LLM_DAILY_CALLS_GLOBAL` 默认全站每天 1,000 次，覆盖手动评审、追问和 webhook。计数保存在评审数据库中，UTC 00:00 重置。个人上限设为 `0` 会暂停手动请求，全站上限设为 `0` 会暂停所有新的模型调用。无法查询额度时也会暂停新调用。
+
+每次请求按最多可能调用模型的次数预扣，包含修复 JSON 输出所需的调用。完整评审扣 5 次，重跑单个阶段扣 2 次，Agent 追问扣 8 次。未使用的额度不退回，请求失败也一样。重放缓存和手动评审空 PR 不扣额度。计数单位是应用层模型调用，实际费用还取决于模型价格、token 用量、网络重试和向量生成。
+
+每次评审最多索引 50 个文件、100 个差异片段，合计最多 64,000 字节，每个片段最多 8,000 字节。每次 Agent 追问最多额外检索仓库 8 次，每条查询最多 1,024 字节。
 
 ### 接 OAuth 和 GitHub App
 
@@ -267,7 +277,7 @@ Agent 追问也是同一套思路：先把 L1/L3/L4 注入 prompt，再让工具
 - **评测 harness**：准备一批带 ground truth 的 PR，记录误报、漏报、建议可应用率、耗时和成本。没有评测就很难判断模型切换是否真的变好。
 - **Agent 工具扩展**：当前是 PR 沙盒三件套 + RAG `search_repo`。未来可以接符号定义、测试结果、CI 日志、远端文件读取（带白名单和 rate limit），但每个工具都要有权限边界和调用预算。
 - **GitHub App 产品化**：webhook 当前直接起 goroutine，失败只记日志。生产版需要队列、重试、幂等 key、sticky comment 更新、更多 slash command 和更清晰的安装状态。
-- **多实例运行**：PostgresStore、RedisCache 已经实现并且线上在跑，评审数据和限流计数已经跨实例共享。真正还把部署钉在单机上的是落在本地卷上的 RAG DB，这块要换 pgvector 或托管向量库。此外还需要补迁移策略、备份、指标、配额和按用户/组织的可见性模型。
+- **多实例运行**：PostgresStore、RedisCache 已经实现并且线上在跑，评审数据和限流计数已经跨实例共享。真正还把部署钉在单机上的是落在本地卷上的 RAG DB，这块要换 pgvector 或托管向量库。此外还需要补迁移策略、备份、指标和按用户/组织的可见性模型。
 
 ## 第三方依赖
 

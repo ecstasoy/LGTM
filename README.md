@@ -71,7 +71,7 @@ curl -N -X POST http://localhost:8080/api/review \
   -d '{"url":"https://github.com/ecstasoy/LGTM/pull/93"}'
 ```
 
-The frontend landing page sits behind a sign-in gate by default. If GitHub OAuth is not configured locally, open the streaming page directly to exercise the UI:
+Public PRs can be reviewed without signing in. You can also open the streaming page directly to exercise the UI.
 
 ```text
 http://localhost:3000/review/streaming?url=https%3A%2F%2Fgithub.com%2Fecstasoy%2FLGTM%2Fpull%2F93
@@ -93,6 +93,16 @@ RAG_DB_PATH=./data/rag.db
 ```
 
 The `openai` provider calls the OpenAI-compatible `/v1/chat/completions`. DeepSeek, OpenAI, Kimi, Qwen and other compatible services can be swapped in through `OPENAI_BASE_URL` and `LLM_MODEL`. `GITHUB_TOKEN` is optional, but without it requests fall back to GitHub's anonymous rate limit, where even public repositories run past the 60 requests per hour ceiling easily. Use a fine-grained token with repository access set to "Public repositories (read-only)" and no extra permissions. Never give it access to private repositories: private PRs are read with the signed-in user's own token or, for webhook reviews, the GitHub App installation token.
+
+### Daily review budget
+
+Only signed-in users can select a non-default model or follow up on their own saved reviews. Anonymous reviews are read-only. Follow-ups are limited to 2,000 Unicode code points and count toward the prompt budget.
+
+`LLM_DAILY_CALLS_PER_USER` defaults to 100 per GitHub account. All anonymous callers share one additional allowance of the same size. `LLM_DAILY_CALLS_GLOBAL` defaults to 1,000 across manual reviews, follow-ups and webhooks. Counters live in the review database and reset at 00:00 UTC. Set the per-user limit to `0` to pause manual requests or the global limit to `0` to pause all new model work. If the budget database is unavailable, new model work stops.
+
+Each request reserves its maximum model calls up front, including possible JSON repairs. A full review costs 5 units, a single-stage rerun 2 and an agent follow-up 8. Unused units are never refunded, even on failure. Cached replays and empty manual reviews cost nothing. These limits count application calls. Actual charges depend on model prices, tokens, transport retries and embeddings.
+
+Each review indexes at most 50 files, 100 hunks and 64,000 bytes of diff in total, with at most 8,000 bytes per hunk. Each agent follow-up can run up to 8 additional repository searches with queries of at most 1,024 bytes each.
 
 ### Wiring up OAuth and the GitHub App
 
@@ -267,7 +277,7 @@ For the minimal set of deployment commands, see [`docs/DEPLOY.md`](./docs/DEPLOY
 - **An evaluation harness**: assemble a batch of PRs with ground truth and record false positives, false negatives, how often a suggestion can actually be applied, latency, and cost. Without evaluation it is hard to tell whether a model swap genuinely improved anything.
 - **More agent tools**: today it is the three PR-sandbox tools plus RAG `search_repo`. Symbol definitions, test results, CI logs, and remote file reads (allowlisted and rate-limited) could follow, but every tool needs a permission boundary and a call budget.
 - **Productizing the GitHub App**: the webhook spawns a goroutine directly today and only logs failures. A production version needs a queue, retries, idempotency keys, sticky comment updates, more slash commands, and a clearer installation state.
-- **Running multiple instances**: PostgresStore and RedisCache are implemented and live in production, so review data and rate-limit counters are already shared. What still pins the deployment to one machine is the RAG DB on a local volume; that one needs pgvector or a hosted vector store. Also missing: a migration strategy, backups, metrics, quotas, and a per-user or per-organization visibility model.
+- **Running multiple instances**: PostgresStore and RedisCache are implemented and live in production, so review data and rate-limit counters are already shared. What still pins the deployment to one machine is the RAG DB on a local volume; that one needs pgvector or a hosted vector store. Also missing: a migration strategy, backups, metrics, and a per-user or per-organization visibility model.
 
 ## Third-party dependencies
 
