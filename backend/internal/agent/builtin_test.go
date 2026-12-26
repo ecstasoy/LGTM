@@ -245,3 +245,20 @@ func TestRegisterDefaultsWithRAG_SkipsWhenNoRetriever(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchRepoTool_BoundsEmbeddingCallsAndQuery(t *testing.T) {
+	fr := &fakeRetriever{}
+	tool := NewSearchRepoTool(fr, "o/r", 7)
+	raw, _ := json.Marshal(map[string]string{"query": strings.Repeat("q", 1025)})
+	if _, err := tool.Run(t.Context(), raw); err == nil || fr.lastQuery != "" {
+		t.Fatal("oversized search reached retriever")
+	}
+	for range 8 {
+		if _, err := tool.Run(t.Context(), json.RawMessage(`{"query":"ok"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tool.Run(t.Context(), json.RawMessage(`{"query":"extra"}`)); err == nil || fr.lastQuery != "ok" {
+		t.Fatal("extra search reached retriever")
+	}
+}

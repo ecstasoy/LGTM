@@ -23,6 +23,8 @@ Content-Type: application/json
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
+| `model` | string | 否 | 所有阶段使用的模型。非默认模型需要登录 |
+| `stage_models` | object | 否 | 按 `summary`、`risks`、`suggestions` 覆盖模型，优先于 `model`。非默认模型同样需要登录 |
 | `url` | string | 是 | GitHub PR 链接；允许带 `/files` 后缀和末尾斜杠；前后空白自动 trim |
 | `locale` | string | 否 | 评审正文语言，`"zh"` / `"en"`。三级回退：请求体 → `Accept-Language` → `DEFAULT_LOCALE`；某一级的值无法识别时**落到下一级**（例如请求体传 `"fr"` 而 `Accept-Language: en-US` 时结果是 `en`），全部识别不了才用 `DEFAULT_LOCALE`，不报错。locale 是评审缓存唯一键的一部分，中英文各存一条 |
 
@@ -81,10 +83,14 @@ data: <JSON>
 | 400 | 请求 body 非合法 JSON | `{"error":"invalid request body"}` |
 | 400 | `url` 字段为空 | `{"error":"url is required"}` |
 | 400 | `url` 不是合法 GitHub PR 链接 | `{"error":"invalid GitHub PR URL"}` |
+| 401 | 未登录时选择非默认模型 | `code=not_logged_in` |
+| 429 | 个人或全站今日剩余额度不足 | `code=daily_budget_exhausted`，`Retry-After` 指向下一个 UTC 零点 |
+| 503 | 无法预扣额度 | `code=budget_unavailable` |
 | 502 | GitHub API 调用失败（网络、404、速率限制） | `{"error":"fetch upstream failed","detail":"..."}` |
 
 ### 性能与限制
 
+- 模型调用按 UTC 日预扣。完整评审扣 5 次，缓存重放和空 PR 不扣。所有匿名访客共用一份个人额度。详见[每日评审额度](../README.zh.md#每日评审额度)。
 - 单 PR 文件上限 **100**（一页拉到上限，超出由 prctx 层裁剪后续 PR 处理）
 - **首字节延迟 < 200ms**（`pr` 元信息帧立刻发），summary 一字一字流出，UX 远好于同步等 25s
 - 默认 `LLM_PROVIDER=mock` 不调真实 LLM，无 key 也能跑（演示用，risks 阶段会发 `error` event）
@@ -130,7 +136,7 @@ while (true) {
 
 ## POST /api/review/:id/steer
 
-对已完成的评审追加引导：重跑某个 stage，或跑 agent 深挖。同样是 SSE。
+只有评审所有者能追问。匿名评审返回 403（`anonymous_review`），访问他人的私有评审返回 404。重跑单个阶段预扣 2 次，Agent 追问预扣 8 次。额度不足或不可用时，返回与 `POST /api/review` 相同的 429 或 503，不开启 SSE。
 
 ```http
 POST /api/review/abc123/steer
@@ -141,7 +147,7 @@ Content-Type: application/json
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `text` | string | 是 | 用户引导文本 |
+| `text` | string | 是 | 最多 2,000 个 Unicode 码点，含首尾空白，计入上下文预算。超长返回 400（`steer_too_long`） |
 | `mode` | string | 否 | `"stage"`（默认，重跑 stage）/ `"agent"`（跑 ReAct 循环 + 工具调用） |
 | `stage` | string | 否 | `"risks"` / `"suggestions"`，`mode=stage` 下缺省为 `"risks"`；`mode=agent` 忽略 |
 | `locale` | string | 否 | 同 `POST /api/review`，回退链一致 |

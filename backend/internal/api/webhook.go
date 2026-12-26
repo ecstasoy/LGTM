@@ -403,20 +403,29 @@ func webhookFetcher(ctx context.Context, d Deps, installationID int64) gh.Fetche
 const quotaNotice = "⏸️ LGTM has used up this repository's review quota for the hour, so this commit was not reviewed. " +
 	"Push again or comment `/lgtm review` after the hour to get a review."
 
-// reviewQuotaExhausted charges one review to the hourly quotas; when it does not fit, it tells the PR
-// (once per hour, so a push storm cannot turn into a comment storm) and returns true.
+// Slash commands reserve here before acknowledging, then pass QuotaCharged to the worker.
 func reviewQuotaExhausted(ctx context.Context, d Deps, installationID int64, owner, repo string, number int) bool {
+	notice := quotaNotice
 	if d.WebhookLimiter.Charge(ctx, d.Cache, installationID, owner, repo) {
-		return false
+		err := d.DailyBudget.Reserve(ctx, "", reviewCalls)
+		if err == nil {
+			return false
+		}
+		slog.Warn("webhook: daily budget check rejected review", "err", err)
+		notice = "⏸️ LGTM could not check the review budget. Please try again later."
+		if errors.Is(err, store.ErrDailyBudget) {
+			notice = "⏸️ LGTM has reached its daily review budget. Try again after 00:00 UTC."
+		}
+	} else {
+		slog.Warn("webhook: review skipped, hourly quota used up",
+			"installation", installationID, "owner", owner, "repo", repo, "pr", number)
 	}
-	slog.Warn("webhook: review skipped, hourly quota used up",
-		"installation", installationID, "owner", owner, "repo", repo, "pr", number)
 	if d.Cache == nil {
 		return true
 	}
 	key := fmt.Sprintf("webhook-quota-notice:%s/%s#%d", strings.ToLower(owner), strings.ToLower(repo), number)
 	if n, err := d.Cache.Incr(ctx, key, time.Hour); err == nil && n == 1 {
-		replyAsBot(ctx, d, installationID, owner, repo, number, quotaNotice)
+		replyAsBot(ctx, d, installationID, owner, repo, number, notice)
 	}
 	return true
 }
@@ -539,7 +548,7 @@ type webhookReviewArgs struct {
 	Prefetched *gh.PullRequest
 	// Release, when set, means the caller already claimed this commit; the run releases it when done.
 	Release func()
-	// QuotaCharged means the caller already counted this review against the hourly quotas.
+	// QuotaCharged means the caller already reserved both hourly and daily quotas.
 	QuotaCharged bool
 }
 

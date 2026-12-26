@@ -70,3 +70,20 @@ func TestPostReview_RejectsUnknownStageModel(t *testing.T) {
 		t.Fatalf("stage_models 含未知模型应 400，得到 %d", resp.StatusCode)
 	}
 }
+
+func TestPostReview_AnonymousCustomModelRequiresLogin(t *testing.T) {
+	srv := startTestServer(t, Deps{Models: testRegistry(), Fetcher: fakeFetcher{pr: samplePR()}})
+	for _, req := range []map[string]any{
+		{"url": "pr", "model": "gpt"},
+		{"url": "pr", "model": "ds", "stage_models": map[string]string{"risks": "gpt"}},
+	} {
+		res, body := postJSON(t, srv, "/api/review", req)
+		if res.StatusCode != 401 || !bytes.Contains([]byte(body), []byte(CodeNotLoggedIn)) {
+			t.Errorf("custom model: status=%d", res.StatusCode)
+		}
+	}
+	res, _ := postJSON(t, srv, "/api/review", map[string]string{"url": "pr", "model": "ds"})
+	if res.StatusCode != 200 {
+		t.Errorf("default: status=%d", res.StatusCode)
+	}
+}

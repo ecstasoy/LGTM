@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,9 +24,23 @@ import (
 	"github.com/ecstasoy/LGTM/backend/internal/store"
 )
 
-// indexMaxChunkChars caps a single chunk's content length; anything longer is truncated
-// most embedding models cap around 8192 tokens ≈ 30K chars, so leave headroom
-const indexMaxChunkChars = 8000
+// Bound embedding input independently of the review's diff/context budget.
+const (
+	indexMaxFiles      = 50
+	indexMaxHunks      = 100
+	indexMaxBytes      = 64000
+	indexMaxChunkBytes = 8000
+)
+
+func prefixBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
 
 // splitPatchToHunks splits a unified diff patch at each `@@ ` hunk header; every fragment starts with @@
 // with no @@ header (rare: post-merge preprocessing) it falls back to the whole patch as one hunk
@@ -65,16 +80,27 @@ func indexPRChunks(ctx context.Context, idx index.Indexer, pr gh.PullRequest) {
 	if _, isNoop := idx.(index.NoopIndexer); isNoop {
 		return
 	}
-	chunks := make([]index.IndexerChunk, 0, len(pr.Files))
+	chunks := make([]index.IndexerChunk, 0, min(len(pr.Files), indexMaxHunks))
+	remaining, files := indexMaxBytes, 0
+filesLoop:
 	for _, f := range pr.Files {
+		if files == indexMaxFiles || remaining == 0 || len(chunks) == indexMaxHunks {
+			break
+		}
 		if f.Patch == "" {
 			continue
 		}
-		for hi, hunk := range splitPatchToHunks(f.Patch) {
-			content := hunk
-			if len(content) > indexMaxChunkChars {
-				content = content[:indexMaxChunkChars]
+		files++
+		// Bound the work of splitting a large patch as well as the outgoing batch.
+		for hi, hunk := range splitPatchToHunks(prefixBytes(f.Patch, remaining)) {
+			if len(chunks) == indexMaxHunks || remaining == 0 {
+				break filesLoop
 			}
+			content := prefixBytes(hunk, min(indexMaxChunkBytes, remaining))
+			if content == "" {
+				continue
+			}
+			remaining -= len(content)
 			chunks = append(chunks, index.IndexerChunk{
 				Path:     f.Path,
 				Idx:      hi,
@@ -91,7 +117,7 @@ func indexPRChunks(ctx context.Context, idx index.Indexer, pr gh.PullRequest) {
 		slog.Warn("index PR chunks failed; review proceeds without fresh L4", "scope", scope, "err", err)
 		return
 	}
-	slog.Info("indexed PR chunks", "scope", scope, "files", len(pr.Files), "chunks", len(chunks))
+	slog.Info("indexed PR chunks", "scope", scope, "files", files, "chunks", len(chunks), "bytes", indexMaxBytes-remaining)
 }
 
 // effectiveDefaultLocale returns d.DefaultLocale normalized, falling back to i18n.ZH when it is unset or
@@ -196,6 +222,11 @@ func PostReview(d Deps) gin.HandlerFunc {
 			}
 		}
 
+		if !useCache && sess == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in to select a non-default model", "code": CodeNotLoggedIn})
+			return
+		}
+
 		ctx := c.Request.Context()
 
 		pr, err := fetchForCaller(ctx, d, sess, url)
@@ -211,6 +242,28 @@ func PostReview(d Deps) gin.HandlerFunc {
 				slog.Error("fetch PR", "err", err, "url", url)
 				c.JSON(502, gin.H{"error": "fetch upstream failed", "detail": err.Error()})
 			}
+			return
+		}
+
+		// cache hit: a complete result for the same (owner, repo, pr, head_sha, locale) is replayed as-is, skipping the LLM
+		// a non-default model sets useCache=false → skip the replay and force a rerun on the chosen model
+		var cached *cachedPayload
+		if len(pr.Files) > 0 && useCache && d.Store != nil {
+			if rec, gerr := d.Store.Get(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, string(locale)); gerr != nil {
+				slog.Warn("cache get failed; falling through to stages", "err", gerr)
+			} else if rec != nil {
+				var p cachedPayload
+				if uerr := json.Unmarshal(rec.Payload, &p); uerr != nil {
+					slog.Warn("cached payload unmarshal failed; falling through to stages", "err", uerr, "id", rec.ID)
+				} else if p.Risks == nil || p.Suggestions == nil || !json.Valid(p.Risks) || !json.Valid(p.Suggestions) {
+					slog.Warn("cached payload incomplete/invalid; falling through to stages", "id", rec.ID)
+				} else {
+					cached = &p
+				}
+			}
+		}
+
+		if len(pr.Files) > 0 && cached == nil && !reserveManual(c, d, sess, reviewCalls) {
 			return
 		}
 
@@ -236,22 +289,9 @@ func PostReview(d Deps) gin.HandlerFunc {
 		writeSSE(c.Writer, "files", pr.Files)
 		c.Writer.Flush()
 
-		// cache hit: a complete result for the same (owner, repo, pr, head_sha, locale) is replayed as-is, skipping the LLM
-		// a non-default model sets useCache=false → skip the replay and force a rerun on the chosen model
-		if useCache && d.Store != nil {
-			if rec, gerr := d.Store.Get(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, string(locale)); gerr != nil {
-				slog.Warn("cache get failed; falling through to stages", "err", gerr)
-			} else if rec != nil {
-				var p cachedPayload
-				if uerr := json.Unmarshal(rec.Payload, &p); uerr != nil {
-					slog.Warn("cached payload unmarshal failed; falling through to stages", "err", uerr, "id", rec.ID)
-				} else if p.Risks == nil || p.Suggestions == nil || !json.Valid(p.Risks) || !json.Valid(p.Suggestions) {
-					slog.Warn("cached payload incomplete/invalid; falling through to stages", "id", rec.ID)
-				} else {
-					replayCached(c.Writer, p)
-					return
-				}
-			}
+		if cached != nil {
+			replayCached(c.Writer, *cached)
+			return
 		}
 
 		// RAG indexing, inline: this PR's patches are split into chunks and stored, so L4 retrieve can hit this repo's own content at Build time

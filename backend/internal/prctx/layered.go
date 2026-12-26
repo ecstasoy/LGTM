@@ -83,7 +83,7 @@ func (b *LayeredBuilder) Build(ctx context.Context, pr github.PullRequest) (Cont
 	return b.BuildWith(ctx, pr, BuildOptions{})
 }
 
-// BuildWith 同 Build，但接受 opts；目前 opts.RAGQuery 覆盖 buildL4 的查询 string
+// BuildWith 在分配预算前应用 L1Prefix，并允许 RAGQuery 覆盖检索文本。
 // 追问场景应该传 user 输入而非 L1Meta；让召回更对题
 func (b *LayeredBuilder) BuildWith(ctx context.Context, pr github.PullRequest, opts BuildOptions) (Context, error) {
 	if b.TokenLimit <= 0 {
@@ -91,7 +91,7 @@ func (b *LayeredBuilder) BuildWith(ctx context.Context, pr github.PullRequest, o
 	}
 
 	// L1：PR meta + per-file 加减行统计，体量小，永远全留
-	l1Str := buildL1Meta(pr)
+	l1Str := opts.L1Prefix + buildL1Meta(pr)
 	l1Tokens := estimateTokens(l1Str)
 	if l1Tokens > b.TokenLimit {
 		return Context{}, fmt.Errorf("L1 meta exceeds token limit: used=%d limit=%d", l1Tokens, b.TokenLimit)

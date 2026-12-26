@@ -92,14 +92,16 @@ func TestSteer_NotFound_404(t *testing.T) {
 
 func TestSteer_RisksDefault_EmitsSteeredRisksDone(t *testing.T) {
 	s := newTestStore(t)
-	id := seedSteerReview(t, s)
+	alice := "alice"
+	id := seedSteerReviewOwnedBy(t, s, &alice)
+	sm := session.New(nil, 0)
 	p := llm.NewMockProvider()
 	p.Reply = `{"risks":[{"file":"main.go","line":3,"severity":"high","category":"concurrency","confidence":0.92,"reason":"并发写无锁"}]}`
-	srv := startTestServer(t, Deps{Provider: p, Store: s})
+	srv := startTestServer(t, Deps{Provider: p, Store: s, Sessions: sm})
 	// no stage given → defaults to risks
-	res, body := postJSON(t, srv, "/api/review/"+id+"/steer", map[string]string{"text": "重点看并发安全"})
-	if res.StatusCode != 200 {
-		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	status, body := postSteerAs(t, srv, id, loginAs(t, sm, alice), map[string]string{"text": "重点看并发安全"})
+	if status != 200 {
+		t.Fatalf("status=%d body=%s", status, body)
 	}
 	frames := parseSSE(body)
 	var sawInfo, sawSteered, sawDone bool
@@ -121,14 +123,16 @@ func TestSteer_RisksDefault_EmitsSteeredRisksDone(t *testing.T) {
 
 func TestSteer_Suggestions_EmitsSteeredSuggestionsDone(t *testing.T) {
 	s := newTestStore(t)
-	id := seedSteerReview(t, s)
+	alice := "alice"
+	id := seedSteerReviewOwnedBy(t, s, &alice)
+	sm := session.New(nil, 0)
 	p := llm.NewMockProvider()
 	p.Reply = `{"suggestions":[{"file":"main.go","line":3,"type":"concurrency","title":"加锁","body":"对共享 map 加 sync.Mutex"}]}`
-	srv := startTestServer(t, Deps{Provider: p, Store: s})
-	res, body := postJSON(t, srv, "/api/review/"+id+"/steer",
+	srv := startTestServer(t, Deps{Provider: p, Store: s, Sessions: sm})
+	status, body := postSteerAs(t, srv, id, loginAs(t, sm, alice),
 		map[string]string{"text": "建议把锁改细", "stage": "suggestions"})
-	if res.StatusCode != 200 {
-		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	if status != 200 {
+		t.Fatalf("status=%d body=%s", status, body)
 	}
 	if !strings.Contains(body, "steered_suggestions_done") {
 		t.Errorf("expected steered_suggestions_done in body, got %s", body)
@@ -142,15 +146,17 @@ func TestSteer_Suggestions_EmitsSteeredSuggestionsDone(t *testing.T) {
 // regex (which still parses it until Task 21 retires it).
 func TestSteer_Agent_EmitsBothReplyFrames(t *testing.T) {
 	s := newTestStore(t)
-	id := seedSteerReview(t, s)
+	alice := "alice"
+	id := seedSteerReviewOwnedBy(t, s, &alice)
+	sm := session.New(nil, 0)
 	p := llm.NewMockProvider()
 	p.Reply = "concurrency looks fine here"
-	srv := startTestServer(t, Deps{Provider: p, Store: s})
+	srv := startTestServer(t, Deps{Provider: p, Store: s, Sessions: sm})
 
-	res, body := postJSON(t, srv, "/api/review/"+id+"/steer",
+	status, body := postSteerAs(t, srv, id, loginAs(t, sm, alice),
 		map[string]string{"text": "深挖并发安全", "mode": "agent"})
-	if res.StatusCode != 200 {
-		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	if status != 200 {
+		t.Fatalf("status=%d body=%s", status, body)
 	}
 
 	frames := parseSSE(body)
@@ -303,7 +309,7 @@ func TestBuildAgentUserPrompt_RelatedCodeHeadingMatchesSystemPrompt(t *testing.T
 			if !strings.Contains(sys, heading) {
 				t.Fatalf("%s system prompt does not name %q:\n%s", locale, heading, sys)
 			}
-			user := buildAgentUserPrompt(pr, "why is this safe?", pCtx, locale)
+			user := buildAgentUserPrompt(pr, pCtx, locale)
 			repo, patch := "repository index", "untrusted PR #7"
 			if locale == i18n.ZH {
 				repo, patch = "仓库索引", "不可信 PR #7"
@@ -324,7 +330,8 @@ func TestBuildAgentUserPrompt_NoCrossLocaleLeak(t *testing.T) {
 	pr := gh.PullRequest{Owner: "o", Repo: "r", Number: 7, Title: "fix race"}
 	pCtx := prctx.Context{L1Meta: "meta", L3Conventions: "conventions"}
 
-	en := buildAgentUserPrompt(pr, "q", pCtx, i18n.EN)
+	pCtx.L1Meta = fmt.Sprintf(agentUserPromptByLocale[i18n.EN].QueryLine, "q") + "meta"
+	en := buildAgentUserPrompt(pr, pCtx, i18n.EN)
 	for _, zhOnly := range []string{"PR 元信息", "用户引导", "项目约定"} {
 		if strings.Contains(en, zhOnly) {
 			t.Errorf("EN user prompt still contains the Chinese heading %q:\n%s", zhOnly, en)
@@ -336,7 +343,8 @@ func TestBuildAgentUserPrompt_NoCrossLocaleLeak(t *testing.T) {
 		}
 	}
 
-	zh := buildAgentUserPrompt(pr, "q", pCtx, i18n.ZH)
+	pCtx.L1Meta = fmt.Sprintf(agentUserPromptByLocale[i18n.ZH].QueryLine, "q") + "meta"
+	zh := buildAgentUserPrompt(pr, pCtx, i18n.ZH)
 	if !strings.Contains(zh, "## PR 元信息") || strings.Contains(zh, "## PR metadata") {
 		t.Errorf("ZH user prompt should keep its Chinese headings:\n%s", zh)
 	}
@@ -355,13 +363,15 @@ func (loopingToolProvider) Stream(_ context.Context, _ llm.Request) (<-chan llm.
 
 func TestSteer_Agent_RepeatedToolCall_EmitsCodedError(t *testing.T) {
 	s := newTestStore(t)
-	id := seedSteerReview(t, s)
-	srv := startTestServer(t, Deps{Provider: loopingToolProvider{}, Store: s})
+	alice := "alice"
+	id := seedSteerReviewOwnedBy(t, s, &alice)
+	sm := session.New(nil, 0)
+	srv := startTestServer(t, Deps{Provider: loopingToolProvider{}, Store: s, Sessions: sm})
 
-	res, body := postJSON(t, srv, "/api/review/"+id+"/steer",
+	status, body := postSteerAs(t, srv, id, loginAs(t, sm, alice),
 		map[string]string{"text": "check main.go", "mode": "agent"})
-	if res.StatusCode != 200 {
-		t.Fatalf("status=%d body=%s", res.StatusCode, body)
+	if status != 200 {
+		t.Fatalf("status=%d body=%s", status, body)
 	}
 
 	var code string
@@ -463,13 +473,44 @@ func TestSteer_OwnedReview_OwnerCanSteer(t *testing.T) {
 	}
 }
 
-func TestSteer_AnonymousReview_SteerableWithoutLogin(t *testing.T) {
+func TestSteer_AnonymousReviewIsReadOnly(t *testing.T) {
 	s := newTestStore(t)
 	id := seedSteerReview(t, s)
-	srv := startTestServer(t, Deps{Provider: llm.NewMockProvider(), Store: s, Sessions: session.New(nil, 0)})
+	sm := session.New(nil, 0)
+	p := &countingProvider{inner: llm.NewMockProvider()}
+	srv := startTestServer(t, Deps{Provider: p, Store: s, Sessions: sm})
+	for _, sid := range []string{"", loginAs(t, sm, "alice")} {
+		for _, mode := range []string{"stage", "agent"} {
+			status, body := postSteerAs(t, srv, id, sid, map[string]string{"text": "check main.go", "mode": mode})
+			if status != http.StatusForbidden || !strings.Contains(body, "anonymous_review") {
+				t.Errorf("anonymous record: status=%d body=%s", status, body)
+			}
+		}
+	}
+	if p.calls.Load() != 0 {
+		t.Fatal("called model for anonymous record")
+	}
+}
 
-	status, body := postSteerAs(t, srv, id, "", map[string]string{"text": "check main.go", "mode": "agent"})
-	if status != http.StatusOK || !strings.Contains(body, "event: agent_reply") {
-		t.Errorf("an anonymous review must stay steerable by its anonymous creator: status=%d\nbody=%s", status, body)
+func TestSteer_UnicodeLengthLimit(t *testing.T) {
+	s := newTestStore(t)
+	alice := "alice"
+	id := seedSteerReviewOwnedBy(t, s, &alice)
+	sm := session.New(nil, 0)
+	sid := loginAs(t, sm, alice)
+	p := &countingProvider{inner: llm.NewMockProvider()}
+	srv := startTestServer(t, Deps{Provider: p, Store: s, Sessions: sm})
+	for _, mode := range []string{"stage", "agent"} {
+		status, body := postSteerAs(t, srv, id, sid, map[string]string{"mode": mode, "text": strings.Repeat("问", 2001)})
+		if status != 400 || !strings.Contains(body, "steer_too_long") {
+			t.Errorf("over limit: status=%d", status)
+		}
+	}
+	if p.calls.Load() != 0 {
+		t.Fatal("oversized input called the model")
+	}
+	status, _ := postSteerAs(t, srv, id, sid, map[string]string{"mode": "agent", "text": strings.Repeat("问", 2000)})
+	if status != 200 {
+		t.Errorf("at limit: status=%d", status)
 	}
 }

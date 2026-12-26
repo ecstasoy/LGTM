@@ -12,7 +12,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { streamSteer } from "@/lib/sse";
+import { steerTooLong, streamSteer } from "@/lib/sse";
 import { ApiError, friendlyError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
@@ -26,7 +26,7 @@ const chatProse =
 
 interface Props {
   onClose: () => void;
-  // cached 模式才有 reviewId；streaming / 首次评审时 undefined → 输入禁用
+  // 只有当前账号保存的评审才允许追问。
   reviewId?: string;
 }
 
@@ -79,7 +79,7 @@ export function AgentPanel({ onClose, reviewId }: Props) {
 
   async function send(text?: string) {
     const q = (text ?? input).trim();
-    if (!q || !reviewId || inFlightRef.current) return;
+    if (!q || !reviewId || inFlightRef.current || steerTooLong(q)) return;
     inFlightRef.current = true;
     setMsgs((m) => [...m, { role: "user", text: q }]);
     setInput("");
@@ -172,7 +172,8 @@ export function AgentPanel({ onClose, reviewId }: Props) {
 
   const chips = t.agent.suggestedChips;
   const enabled = !!reviewId && !thinking;
-  const placeholder = reviewId ? t.agent.panelPlaceholderActive : t.agent.panelPlaceholderDisabled;
+  const tooLong = steerTooLong(input);
+  const placeholder = reviewId ? t.agent.panelPlaceholderActive : t.agent.steerDisabledPlaceholder;
 
   function handleClose() {
     abortControllerRef.current?.abort();
@@ -263,7 +264,7 @@ export function AgentPanel({ onClose, reviewId }: Props) {
           <button
             type="button"
             onClick={() => send()}
-            disabled={!enabled || !input.trim()}
+            disabled={!enabled || tooLong || !input.trim()}
             className="inline-flex h-7 items-center rounded-md bg-accent px-2 text-accent-fg hover:opacity-90 disabled:opacity-50"
           >
             {thinking ? (
@@ -273,6 +274,9 @@ export function AgentPanel({ onClose, reviewId }: Props) {
             )}
           </button>
         </div>
+        {tooLong && (
+          <p role="alert" className="mt-1 text-xs text-high">{t.errors.byCode.steer_too_long}</p>
+        )}
         <div className="mt-1.5 text-center text-[10px] text-faint">
           {t.agent.contextFooterNote}
         </div>
