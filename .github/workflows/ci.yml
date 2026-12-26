@@ -43,9 +43,13 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           cd "$GITHUB_WORKSPACE"
-          git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null
+          range="$GITHUB_SHA"
+          if [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null
+            range="$BASE_SHA..$GITHUB_SHA"
+          fi
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner --ignore-gitleaks-allow \
-            --gitleaks-ignore-path /dev/null --log-opts="--no-renames --diff-merges=first-parent $BASE_SHA..$GITHUB_SHA" .
+            --gitleaks-ignore-path /dev/null --log-opts="--no-renames --diff-merges=first-parent $range" .
 
       - name: Set up Go
         uses: actions/setup-go@v5

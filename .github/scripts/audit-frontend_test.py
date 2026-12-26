@@ -36,6 +36,27 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             script["compare"]("base", "head")
 
+    def test_creation_scans_the_entire_head(self, run, git):
+        run.return_value = report("1.0.0")
+        self.assertEqual(script["compare"]("0" * 40, "head"), 1)
+        run.assert_called_once()
+
+    def test_clean_head_cannot_mask_broken_baseline(self, run, git):
+        run.side_effect = [subprocess.CompletedProcess([], 0, '{"advisories":{}}'),
+                           subprocess.CompletedProcess([], 1, "")]
+        with self.assertRaises(RuntimeError):
+            script["compare"]("base", "head")
+
+    def test_incomplete_finding(self, run, git):
+        run.return_value = report(None)
+        with self.assertRaises(ValueError):
+            script["compare"]("base", "head")
+
+    def test_missing_lockfile(self, run, git):
+        git.side_effect = subprocess.CalledProcessError(128, "git")
+        with self.assertRaisesRegex(SystemExit, "Cannot read"):
+            script["compare"]("base", "head")
+
 
 if __name__ == "__main__":
     unittest.main()
