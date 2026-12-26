@@ -12,3 +12,9 @@ CREATE TABLE IF NOT EXISTS reviews (
     payload     BLOB NOT NULL,              -- serialized review.Result bytes
     created_at  INTEGER NOT NULL            -- Unix timestamp (nanoseconds)
 );
+
+CREATE TABLE IF NOT EXISTS llm_budget (
+    subject TEXT PRIMARY KEY,
+    day     TEXT NOT NULL,
+    used    BIGINT NOT NULL CHECK (used >= 0)
+);

@@ -16,3 +16,9 @@ CREATE TABLE IF NOT EXISTS reviews (
 
 -- Backfill for databases created before i18n; every pre-i18n review was Chinese.
 ALTER TABLE reviews ADD COLUMN IF NOT EXISTS locale TEXT NOT NULL DEFAULT 'zh';
+
+CREATE TABLE IF NOT EXISTS llm_budget (
+    subject TEXT PRIMARY KEY,
+    day     TEXT NOT NULL,
+    used    BIGINT NOT NULL CHECK (used >= 0)
+);
