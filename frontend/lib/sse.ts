@@ -76,6 +76,12 @@ export class SSETimeoutError extends Error {
 //     the frontend shows a tool-call timeline
 export type SteerMode = "stage" | "agent";
 
+// Both composers submit trimmed text. Count Unicode code points just like the Go handler.
+export function steerTooLong(text: string): boolean {
+  const value = text.trim();
+  return value.length > 4000 || Array.from(value).length > 2000;
+}
+
 // streamSteer POSTs /api/review/:id/steer to rerun a stage or run the agent loop.
 // Dispatches SSE frames the same way as streamReview; a synchronous 4xx/5xx throws an ApiError
 // directly. `locale` is sent for the same reason streamReview sends it: backend/internal/api/steer.go

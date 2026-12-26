@@ -246,7 +246,7 @@ export const en: Dict = {
     steerStageLabel: (stage: "risks" | "suggestions") =>
       stage === "risks" ? "Re-review risks" : "Regenerate suggestions",
     viewPrLinkLabel: "View PR",
-    steerDisabledPlaceholder: "You can steer the agent once the streaming review finishes",
+    steerDisabledPlaceholder: "Follow-ups are available on reviews saved to your account.",
     steerAgentModePlaceholder:
       "Let the agent dig deeper (e.g. check whether main.go's concurrency is race-free, or grep for all TODOs)…",
     steerStageModePlaceholder: (stage: "risks" | "suggestions") =>
@@ -273,7 +273,6 @@ export const en: Dict = {
       "Help me write a review comment",
     ],
     panelPlaceholderActive: "Ask about this PR — the agent will call tools automatically…",
-    panelPlaceholderDisabled: "You can ask follow-up questions once the streaming review finishes",
     panelTitle: "Ask about this PR",
     closeAriaLabel: "Close",
     contextFooterNote:
@@ -314,6 +313,10 @@ export const en: Dict = {
       not_logged_in: "Sign in first",
       oauth_not_configured: "GitHub OAuth is not configured",
       unknown_model: "Unknown model",
+      anonymous_review: "Anonymous reviews are read-only.",
+      steer_too_long: "Shorten your follow-up to 2,000 characters or fewer.",
+      daily_budget_exhausted: "Too few model calls remain for this request. The daily budget resets at 00:00 UTC.",
+      budget_unavailable: "We couldn’t check the review budget. Try again later.",
       pr_not_found: "PR not found, or the repository is private",
       github_forbidden: "GitHub denied the request (rate limited or insufficient permissions)",
       no_push_permission: "No push permission (write or admin required)",

@@ -228,7 +228,7 @@ export const zh = {
     steerStageLabel: (stage: "risks" | "suggestions"): string =>
       stage === "risks" ? "重评风险" : "重出建议",
     viewPrLinkLabel: "查看 PR",
-    steerDisabledPlaceholder: "流式评审完成后可在此引导 agent",
+    steerDisabledPlaceholder: "评审保存到你的账号后即可追问",
     steerAgentModePlaceholder:
       "用 agent 深挖（例：去看看 main.go 里的并发是不是 race-free / grep 一下所有 TODO）…",
     steerStageModePlaceholder: (stage: "risks" | "suggestions") =>
@@ -253,7 +253,6 @@ export const zh = {
       "我是 LGTM Agent。基于本次评审的 diff、风险与项目约定，可以继续追问任何代码细节、设计权衡或建议落地方式。",
     suggestedChips: ["这个锁改动安全吗？", "采样命中率会下降吗？", "帮我写一条 review 评论"],
     panelPlaceholderActive: "针对这个 PR 提问，agent 会自动调工具…",
-    panelPlaceholderDisabled: "流式评审完成后可在此追问",
     panelTitle: "追问这个 PR",
     closeAriaLabel: "关闭",
     contextFooterNote: "上下文已含 diff / 风险 / 项目约定；agent 可调 read_file / list_dir / grep_patches",
@@ -296,6 +295,10 @@ export const zh = {
       not_logged_in: "请先登录",
       oauth_not_configured: "GitHub OAuth 未配置",
       unknown_model: "未知模型",
+      anonymous_review: "匿名评审仅供查看，无法追问。",
+      steer_too_long: "请将追问缩短至 2,000 个字符以内。",
+      daily_budget_exhausted: "今日剩余的模型调用额度不足，额度将于 UTC 00:00 重置。",
+      budget_unavailable: "暂时无法查询评审额度，请稍后重试。",
       pr_not_found: "PR 不存在或为私有仓库",
       github_forbidden: "GitHub 拒绝访问（速率限制或权限不足）",
       no_push_permission: "无 push 权限（需 write / admin）",

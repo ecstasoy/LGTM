@@ -26,7 +26,7 @@ import type {
   Risk,
   Suggestion,
 } from "@/lib/types";
-import { streamSteer, type SteerMode } from "@/lib/sse";
+import { steerTooLong, streamSteer, type SteerMode } from "@/lib/sse";
 import { ApiError, friendlyError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { FileStatusBadge } from "@/components/ui/file-status-badge";
@@ -65,7 +65,7 @@ interface Props {
   risksDone: boolean;
   suggestionsDone: boolean;
   streaming: boolean;
-  // Steer：cached 模式才有 reviewId；streaming 模式 undefined，SteerComposer 禁用
+  // 只有当前账号保存的评审才允许追问。
   reviewId?: string;
   onSteeredRisks?: (risks: Risk[]) => void;
   onSteeredSuggestions?: (suggestions: Suggestion[]) => void;
@@ -980,7 +980,7 @@ function FinalCard({
 }
 
 // SteerComposer: the bottom "steer" input bar; pure UI component — send / state machine lives in the parent AgentSessionView
-// disabled = streaming mode (reviewId unknown); inFlight = parent is currently running a steer request
+// The composer stays disabled until the review is saved to the current account.
 function SteerComposer({
   pr,
   disabled,
@@ -999,10 +999,11 @@ function SteerComposer({
   const [mode, setMode] = useState<SteerMode>("stage");
   const githubURL = `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.pr}`;
   const enabled = !disabled && !inFlight;
+  const tooLong = steerTooLong(text);
 
   function send() {
     const v = text.trim();
-    if (!v || !enabled) return;
+    if (!v || !enabled || tooLong) return;
     onSend(v, stage, mode);
     setText("");
   }
@@ -1096,12 +1097,15 @@ function SteerComposer({
           <button
             type="button"
             onClick={send}
-            disabled={!enabled || !text.trim()}
+            disabled={!enabled || tooLong || !text.trim()}
             className="inline-flex h-[30px] items-center rounded-md bg-accent px-2.5 text-accent-fg hover:opacity-90 disabled:opacity-50"
           >
             {inFlight ? <Spinner size="xs" className="text-accent-fg" /> : <Send className="h-3.5 w-3.5" />}
           </button>
         </div>
+        {tooLong && (
+          <p role="alert" className="mt-1 text-xs text-high">{t.errors.byCode.steer_too_long}</p>
+        )}
       </div>
     </div>
   );

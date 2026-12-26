@@ -125,11 +125,14 @@ function ReviewDetailPageContent({ id }: { id: string }) {
   // 流式跑完后后端通过 SSE review_id 帧回传 ULID；cached 模式直接用 URL 里的 id
   // 见 backend/internal/api/review.go persistReview 返值 + writeSSE("review_id", ...)
   const [streamedReviewID, setStreamedReviewID] = useState<string | null>(null);
+  const [ownedReviewID, setOwnedReviewID] = useState<string>();
   const effectiveReviewID = isStreaming ? streamedReviewID : id;
 
   // perms：用 PR meta 查当前用户对 base repo 的权限；驱动 InlineSuggestion 的「评论 / 提交」按钮
   // pr 未到位时 owner/repo 是 undefined → usePerms skip fetch
   const { perms, loading: permsLoading } = usePerms(pr?.owner, pr?.repo, t);
+  const canSteer = isStreaming ? perms?.authenticated : ownedReviewID === id;
+  const steerReviewID = canSteer ? effectiveReviewID ?? undefined : undefined;
 
   const scrollRef = useRef<HTMLElement>(null);
   const pendingScroll = useRef<string | null>(null);
@@ -146,6 +149,8 @@ function ReviewDetailPageContent({ id }: { id: string }) {
     let cancelled = false;
     let controller: AbortController | null = null;
     setToolEvents([]);
+    setStreamedReviewID(null);
+    setOwnedReviewID(undefined);
     if (isStreaming) {
       if (!sourceURL) {
         setError(t.review.missingUrlParam);
@@ -208,6 +213,7 @@ function ReviewDetailPageContent({ id }: { id: string }) {
       getReview(id)
         .then((d) => {
           if (cancelled) return;
+          if (d.created_by) setOwnedReviewID(d.id);
           hydrateFromDetail(d, {
             setPr,
             setSummary,
@@ -448,7 +454,7 @@ function ReviewDetailPageContent({ id }: { id: string }) {
                 risksDone={risksDone}
                 suggestionsDone={suggestionsDone}
                 streaming={streaming}
-                reviewId={effectiveReviewID ?? undefined}
+                reviewId={steerReviewID}
                 onSteeredRisks={setRisks}
                 onSteeredSuggestions={setSuggestions}
                 onSteerToolCallStart={(call) => setToolEvents((prev) => mergeToolStart(prev, call))}
@@ -470,7 +476,7 @@ function ReviewDetailPageContent({ id }: { id: string }) {
             />
             <AgentPanel
               onClose={() => setAgentOpen(false)}
-              reviewId={effectiveReviewID ?? undefined}
+              reviewId={steerReviewID}
             />
           </>
         ) : null}

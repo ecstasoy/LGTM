@@ -18,6 +18,7 @@ export default function HomePage() {
   const t = useT();
   const [url, setUrl] = useState("");
   const { me } = useMe();
+  const authenticated = !!me?.authenticated;
   // L3：可选模型白名单（仅多模型时显示选择器）；默认选第一个（= 注册表默认）
   const [models, setModels] = useState<ModelOption[]>([]);
   const [model, setModel] = useState("");
@@ -30,6 +31,7 @@ export default function HomePage() {
   });
 
   useEffect(() => {
+    if (!authenticated) return;
     let cancelled = false;
     getModels().then((opts) => {
       if (cancelled) return;
@@ -43,7 +45,7 @@ export default function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authenticated]);
 
   // 主下拉是「全部」：改它同时把三个阶段同步过去（用户可再展开分阶段微调）
   function pickAll(key: string) {
@@ -53,17 +55,15 @@ export default function HomePage() {
 
   function start(target: string) {
     const params = new URLSearchParams({ url: target.trim() });
-    if (perStage) {
+    if (authenticated && perStage) {
       for (const key of STAGE_KEYS) {
         if (stageModels[key]) params.set(`m_${key}`, stageModels[key]);
       }
-    } else if (model) {
+    } else if (authenticated && model) {
       params.set("model", model);
     }
     router.push(`/review/streaming?${params.toString()}`);
   }
-
-  const authenticated = !!me?.authenticated;
 
   return (
     <section className="mx-auto -mt-8 max-w-[720px] pt-[clamp(40px,9vh,96px)] pb-16">
@@ -72,7 +72,7 @@ export default function HomePage() {
         value={url}
         onChange={setUrl}
         onSubmit={start}
-        models={models}
+        models={authenticated ? models : []}
         model={model}
         onModelChange={pickAll}
         perStage={perStage}
