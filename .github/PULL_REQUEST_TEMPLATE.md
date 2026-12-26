@@ -27,7 +27,6 @@ For UI changes include a screenshot or recording. Redact sensitive data. -->
 - [ ] `make dev` still starts everything after merge
 - [ ] New third-party dependencies recorded in the README dependency section
 - [ ] Borrowed external code or ideas credited in the README acknowledgements
-- [ ] Commit timestamps fall inside the 72h contest window — n/a, the project is no longer a contest entry
 
 ## Next
 
