@@ -196,6 +196,11 @@ func PostReview(d Deps) gin.HandlerFunc {
 			}
 		}
 
+		if !useCache && sess == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in to select a non-default model", "code": CodeNotLoggedIn})
+			return
+		}
+
 		ctx := c.Request.Context()
 
 		pr, err := fetchForCaller(ctx, d, sess, url)
@@ -211,6 +216,28 @@ func PostReview(d Deps) gin.HandlerFunc {
 				slog.Error("fetch PR", "err", err, "url", url)
 				c.JSON(502, gin.H{"error": "fetch upstream failed", "detail": err.Error()})
 			}
+			return
+		}
+
+		// cache hit: a complete result for the same (owner, repo, pr, head_sha, locale) is replayed as-is, skipping the LLM
+		// a non-default model sets useCache=false → skip the replay and force a rerun on the chosen model
+		var cached *cachedPayload
+		if len(pr.Files) > 0 && useCache && d.Store != nil {
+			if rec, gerr := d.Store.Get(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, string(locale)); gerr != nil {
+				slog.Warn("cache get failed; falling through to stages", "err", gerr)
+			} else if rec != nil {
+				var p cachedPayload
+				if uerr := json.Unmarshal(rec.Payload, &p); uerr != nil {
+					slog.Warn("cached payload unmarshal failed; falling through to stages", "err", uerr, "id", rec.ID)
+				} else if p.Risks == nil || p.Suggestions == nil || !json.Valid(p.Risks) || !json.Valid(p.Suggestions) {
+					slog.Warn("cached payload incomplete/invalid; falling through to stages", "id", rec.ID)
+				} else {
+					cached = &p
+				}
+			}
+		}
+
+		if len(pr.Files) > 0 && cached == nil && !reserveManual(c, d, sess, reviewCalls) {
 			return
 		}
 
@@ -236,22 +263,9 @@ func PostReview(d Deps) gin.HandlerFunc {
 		writeSSE(c.Writer, "files", pr.Files)
 		c.Writer.Flush()
 
-		// cache hit: a complete result for the same (owner, repo, pr, head_sha, locale) is replayed as-is, skipping the LLM
-		// a non-default model sets useCache=false → skip the replay and force a rerun on the chosen model
-		if useCache && d.Store != nil {
-			if rec, gerr := d.Store.Get(ctx, pr.Owner, pr.Repo, pr.Number, pr.HeadSHA, string(locale)); gerr != nil {
-				slog.Warn("cache get failed; falling through to stages", "err", gerr)
-			} else if rec != nil {
-				var p cachedPayload
-				if uerr := json.Unmarshal(rec.Payload, &p); uerr != nil {
-					slog.Warn("cached payload unmarshal failed; falling through to stages", "err", uerr, "id", rec.ID)
-				} else if p.Risks == nil || p.Suggestions == nil || !json.Valid(p.Risks) || !json.Valid(p.Suggestions) {
-					slog.Warn("cached payload incomplete/invalid; falling through to stages", "id", rec.ID)
-				} else {
-					replayCached(c.Writer, p)
-					return
-				}
-			}
+		if cached != nil {
+			replayCached(c.Writer, *cached)
+			return
 		}
 
 		// RAG indexing, inline: this PR's patches are split into chunks and stored, so L4 retrieve can hit this repo's own content at Build time

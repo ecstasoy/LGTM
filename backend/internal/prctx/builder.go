@@ -26,8 +26,8 @@ type FileContext struct {
 }
 
 // BuildOptions 调 BuildWith 时的可选配置。零值 = 走默认。
-// 目前只有 RAGQuery：让 caller（如 steer agent）用用户问题替代默认的 L1Meta 作为 retriever query。
 type BuildOptions struct {
+	L1Prefix string // 追问文本在分配预算前加入 L1，避免重复注入或超出预算。
 	// RAGQuery 非空时覆盖 buildL4 的查询 string（默认是 L1Meta 前 1KB）
 	// 追问场景 / steer 重跑场景应该传 user 输入，让召回更对题
 	RAGQuery string

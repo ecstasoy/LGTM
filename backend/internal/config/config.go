@@ -58,6 +58,10 @@ type Config struct {
 	// Local dev sets http://localhost:3000/api/auth/github/callback (Next dev proxy).
 	GithubOAuthRedirectURI string `env:"GITHUB_OAUTH_REDIRECT_URI"`
 
+	// Upper bounds on model calls per UTC day. Zero pauses that class of work.
+	LLMDailyPerUser int64 `env:"LLM_DAILY_CALLS_PER_USER" envDefault:"100"`
+	LLMDailyGlobal  int64 `env:"LLM_DAILY_CALLS_GLOBAL" envDefault:"1000"`
+
 	// Webhook review limits bound what one App installation or repo can spend; 0 disables that limit.
 	// The concurrency cap is per process; the hourly quotas are shared through REDIS_URL when set.
 	WebhookMaxConcurrentReviews       int `env:"WEBHOOK_MAX_CONCURRENT_REVIEWS" envDefault:"4"`
@@ -123,6 +127,9 @@ func Load() (Config, error) {
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, err
+	}
+	if cfg.LLMDailyPerUser < 0 || cfg.LLMDailyGlobal < 0 {
+		return Config{}, fmt.Errorf("LLM_DAILY_CALLS_PER_USER and LLM_DAILY_CALLS_GLOBAL must be non-negative")
 	}
 	base, err := normalizeBaseURL(cfg.PublicBaseURL)
 	if err != nil {

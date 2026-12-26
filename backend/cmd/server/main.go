@@ -143,7 +143,7 @@ func main() {
 }
 
 // buildDeps picks providers from config, logging what was asked for and what was used; a missing key warns instead of degrading silently.
-// A store that fails to open only warns since handlers are nil-safe: caching and history switch off instead of the whole service going down.
+// If the primary ledger cannot open, cached reads remain available but new paid work stops.
 func buildDeps(cfg config.Config) api.Deps {
 	registry := buildRegistry(cfg)
 	defProvider, _ := registry.Default()
@@ -164,6 +164,7 @@ func buildDeps(cfg config.Config) api.Deps {
 		// DefaultLocale: normalized once at startup so only "zh"/"en" ever reach the request-boundary resolver.
 		DefaultLocale: i18n.Normalize(cfg.DefaultLocale, i18n.ZH),
 		Background:    &api.Background{},
+		DailyBudget:   &store.DailyBudget{},
 		WebhookLimiter: api.NewWebhookLimiter(api.WebhookLimits{
 			MaxConcurrent:          cfg.WebhookMaxConcurrentReviews,
 			PerInstallationPerHour: cfg.WebhookReviewsPerInstallationHour,
@@ -175,17 +176,21 @@ func buildDeps(cfg config.Config) api.Deps {
 			"summary", cfg.SummaryModel, "risks", cfg.RisksModel, "suggestions", cfg.SuggestionsModel)
 	}
 	// Store: PostgresStore when POSTGRES_URL is set, SQLite otherwise
-	// a failed open only warns since handlers are nil-safe; caching and history switch off instead of the service going down
+	// Never start a fresh budget on the SQLite fallback when Postgres is unavailable.
 	if cfg.PostgresURL != "" {
 		if s, err := store.NewPostgresStore(cfg.PostgresURL); err != nil {
 			slog.Error("open postgres store failed; falling back to SQLite", "err", err)
-			deps.Store = openSQLiteFallback(cfg.SQLitePath)
+			if local := openSQLiteFallback(cfg.SQLitePath); local != nil {
+				deps.Store = local
+			}
 		} else {
 			slog.Info("store ready", "type", "postgres")
 			deps.Store = s
+			deps.DailyBudget = s.DailyBudget(cfg.LLMDailyPerUser, cfg.LLMDailyGlobal)
 		}
-	} else {
-		deps.Store = openSQLiteFallback(cfg.SQLitePath)
+	} else if local := openSQLiteFallback(cfg.SQLitePath); local != nil {
+		deps.Store = local
+		deps.DailyBudget = local.DailyBudget(cfg.LLMDailyPerUser, cfg.LLMDailyGlobal)
 	}
 	// Cache: RedisCache when REDIS_URL is set (shared across instances), MemoryCache otherwise
 	// a failed connect falls back to MemoryCache with an Error log; rate limiting keeps counting per instance
@@ -272,7 +277,7 @@ func pickEmbedder(cfg config.Config) index.Embedder {
 
 // openSQLiteFallback opens SQLite: ensures the parent dir exists, opens it, warns and returns nil on failure
 // shared by both store branches in buildDeps
-func openSQLiteFallback(path string) store.Store {
+func openSQLiteFallback(path string) *store.SQLiteStore {
 	if path != ":memory:" {
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {

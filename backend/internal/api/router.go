@@ -32,11 +32,12 @@ type Deps struct {
 	Fetcher github.Fetcher
 	// FetcherFor builds a fetcher acting as the given GitHub token (a signed-in user's), so GitHub enforces their access.
 	// Nil disables per-user fetching and every review goes through Fetcher.
-	FetcherFor func(token string) github.Fetcher
-	Provider   llm.Provider
-	Builder    prctx.Builder
-	Store      store.Store
-	Cache      store.Cache
+	FetcherFor  func(token string) github.Fetcher
+	Provider    llm.Provider
+	Builder     prctx.Builder
+	Store       store.Store
+	Cache       store.Cache
+	DailyBudget *store.DailyBudget
 	// WebhookLimiter caps concurrent webhook reviews and their hourly quotas; nil means unlimited.
 	WebhookLimiter *WebhookLimiter
 	Embedder       index.Embedder

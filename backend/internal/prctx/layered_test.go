@@ -253,3 +253,17 @@ func contains(ss []string, target string) bool {
 	}
 	return false
 }
+
+func TestSteerPrefixCountsTowardsL1BeforeAllocation(t *testing.T) {
+	pr := newPR(nil)
+	prefix := strings.Repeat("问", 300)
+	meta := estimateTokens(buildL1Meta(pr))
+	opts := BuildOptions{L1Prefix: prefix, RAGQuery: "query"}
+	if _, err := NewLayeredBuilder(WithTokenLimit(meta)).BuildWith(t.Context(), pr, opts); err == nil {
+		t.Fatal("accepted a steer that exceeded the L1 budget")
+	}
+	got, err := NewLayeredBuilder(WithTokenLimit(meta+100)).BuildWith(t.Context(), pr, opts)
+	if err != nil || got.BudgetReport.UsedL1 != meta+100 || strings.Count(got.L1Meta, prefix) != 1 {
+		t.Fatalf("budget=%+v err=%v", got.BudgetReport, err)
+	}
+}

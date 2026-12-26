@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -125,11 +126,10 @@ var agentUserPromptByLocale = map[i18n.Locale]struct {
 // Unlike the stage templates, this prompt does not request JSON.
 // L2 is not inlined (patches are large) — the agent can call read_file on demand; this gives only L1Meta (including the file list) and L4 recall.
 // Known gap: pCtx.L1Meta's own labels and each reference's Reason are still Chinese whatever the locale — they are built in internal/prctx.
-func buildAgentUserPrompt(pr gh.PullRequest, userQuery string, pCtx prctx.Context, locale i18n.Locale) string {
+func buildAgentUserPrompt(pr gh.PullRequest, pCtx prctx.Context, locale i18n.Locale) string {
 	h := agentUserPromptByLocale[locale]
 	var sb strings.Builder
 	fmt.Fprintf(&sb, h.PRLine, pr.Owner, pr.Repo, pr.Number, pr.Title)
-	fmt.Fprintf(&sb, h.QueryLine, userQuery)
 	sb.WriteString(h.Meta)
 	sb.WriteString(pCtx.L1Meta)
 	if pCtx.L3Conventions != "" {
@@ -176,6 +176,10 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			return
 		}
 		locale := resolveLocale(c, body.Locale, effectiveDefaultLocale(d))
+		if utf8.RuneCountInString(body.Text) > 2000 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "steer text exceeds 2000 characters", "code": CodeSteerTooLong})
+			return
+		}
 		text := strings.TrimSpace(body.Text)
 		if text == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "text is required"})
@@ -216,10 +220,22 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "review not found"})
 			return
 		}
+		if rec.UserID == nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "anonymous reviews are read-only", "code": CodeAnonymousReview})
+			return
+		}
 		var p cachedPayload
 		if err := json.Unmarshal(rec.Payload, &p); err != nil {
 			slog.Error("steer payload unmarshal", "err", err, "id", id)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "corrupted cache payload"})
+			return
+		}
+
+		calls := stageCalls
+		if mode == "agent" {
+			calls = agentMaxSteps
+		}
+		if !reserveManual(c, d, CurrentSession(c), calls) {
 			return
 		}
 
@@ -248,15 +264,14 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			builder = prctx.NewLayeredBuilder()
 		}
 		// P2: use the user's input as the RAG query so follow-ups / steers recall more on-topic material (rather than the default PR metadata)
-		pCtx, err := builder.BuildWith(ctx, pr, prctx.BuildOptions{RAGQuery: text})
+		pCtx, err := builder.BuildWith(ctx, pr, prctx.BuildOptions{
+			RAGQuery: text, L1Prefix: fmt.Sprintf(agentUserPromptByLocale[locale].QueryLine, text),
+		})
 		if err != nil {
 			slog.Error("steer build prctx", "err", err, "id", id)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "build context failed"})
 			return
 		}
-
-		// prepend the user's steer to L1Meta so the prompt sees the intent first thing
-		pCtx.L1Meta = fmt.Sprintf("【用户引导】%s\n\n%s", text, pCtx.L1Meta)
 
 		// SSE headers
 		c.Header("Content-Type", "text/event-stream")
@@ -297,14 +312,14 @@ func PostSteer(d Deps) gin.HandlerFunc {
 			a := &agent.Agent{
 				Provider: d.Provider,
 				Tools:    reg,
-				MaxSteps: 8, // 5 is too tight; when L4 recall misses it leaves the agent 2-3 tool iterations of room
+				MaxSteps: agentMaxSteps, // 5 is too tight; when L4 recall misses it leaves the agent 2-3 tool iterations of room
 			}
 			WireAgentSSE(a, c.Writer)
 
 			// strong steer: L4 already has RAG context → answer from it directly rather than spinning on tool calls
 			// PR sandbox tools + optional search_repo (depending on whether a retriever was injected)
 			sysPrompt := buildAgentSystemPrompt(locale, hasSearchRepo, len(priorTurns) > 0)
-			userPrompt := buildAgentUserPrompt(pr, text, pCtx, locale)
+			userPrompt := buildAgentUserPrompt(pr, pCtx, locale)
 
 			// assemble messages: sys + history (alternating user/assistant) + the current user turn
 			// history tool_calls / observations are left out; the agent will call the tools again if it needs them

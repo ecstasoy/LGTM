@@ -73,3 +73,23 @@ func TestLoad_WebhookLimitsOverride(t *testing.T) {
 			cfg.WebhookMaxConcurrentReviews, cfg.WebhookReviewsPerInstallationHour, cfg.WebhookReviewsPerRepoHour)
 	}
 }
+
+func TestDailyLLMLimits(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.LLMDailyPerUser != 100 || cfg.LLMDailyGlobal != 1000 {
+		t.Fatalf("default limits: %d/%d err=%v", cfg.LLMDailyPerUser, cfg.LLMDailyGlobal, err)
+	}
+	t.Setenv("LLM_DAILY_CALLS_PER_USER", "0")
+	t.Setenv("LLM_DAILY_CALLS_GLOBAL", "250")
+	cfg, err = Load()
+	if err != nil || cfg.LLMDailyPerUser != 0 || cfg.LLMDailyGlobal != 250 {
+		t.Fatalf("custom limits: %d/%d err=%v", cfg.LLMDailyPerUser, cfg.LLMDailyGlobal, err)
+	}
+	for _, key := range []string{"LLM_DAILY_CALLS_PER_USER", "LLM_DAILY_CALLS_GLOBAL"} {
+		t.Setenv(key, "-1")
+		if _, err := Load(); err == nil {
+			t.Errorf("accepted negative %s", key)
+		}
+		t.Setenv(key, "1")
+	}
+}

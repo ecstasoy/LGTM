@@ -7,6 +7,10 @@ package api
 const (
 	CodeNotLoggedIn          = "not_logged_in"
 	CodeOAuthNotConfigured   = "oauth_not_configured"
+	CodeAnonymousReview      = "anonymous_review"
+	CodeSteerTooLong         = "steer_too_long"
+	CodeDailyBudget          = "daily_budget_exhausted"
+	CodeBudgetUnavailable    = "budget_unavailable"
 	CodeUnknownModel         = "unknown_model"
 	CodePRNotFound           = "pr_not_found"
 	CodeGitHubForbidden      = "github_forbidden"
