@@ -1,36 +1,34 @@
-<!--
-请按题目规范填写以下四段。
-标题（PR 顶部 title 栏）：一句话说明本 PR 新增/修改了什么。
-示例：feat(backend): parse GitHub PR URL and fetch diff via GitHub API
--->
+## What
 
-## 功能描述
+<!-- Describe the observable change and who it affects. -->
 
-<!-- 说明本 PR 引入/修改的功能、对用户的价值，以及使用方式（API 路径、UI 入口、CLI 命令等）。 -->
+## How
 
-## 实现思路
+<!-- Explain the key design choice, its trade-offs and any alternatives considered. -->
 
-<!-- 简述技术选型、核心数据流、关键模块边界，以及与既有代码的对接点。如有 trade-off 在此交代。 -->
+## Testing
 
-## 测试方式
+<!-- Include the tested commit, commands or steps, expected and observed results, and gaps.
+For behavior changes cover success, rejection or failure, and preserved guarantees.
+For UI changes include a screenshot or recording. Redact sensitive data. -->
 
-<!-- 列出验证步骤；至少其一：
-- 单元测试命令：`cd backend && go test ./...`
-- 手动验证步骤：1. … 2. … 3. 预期结果 …
-- 截图 / GIF（UI 变更必加）
--->
+## Impact
 
-## 影响范围
+- [ ] Backend only (`/backend`)
+- [ ] Frontend only (`/frontend`)
+- [ ] Backend + frontend
+- [ ] Docs / config
 
-- [ ] 仅后端（`/backend`）
-- [ ] 仅前端（`/frontend`）
-- [ ] 前后端联动
-- [ ] 文档 / 配置
+<!-- Note dependency changes, or write "No dependency changes." -->
 
-## 检查清单
+## Checklist
 
-- [ ] 本 PR 只做一件事（题目规范）
-- [ ] 主分支合入后仍可 `make dev` 一键启动
-- [ ] 新增第三方依赖已同步更新 `README.md` 的"依赖与原创说明"
-- [ ] 如借鉴外部项目代码或思路，已在本 PR 描述与 README 致谢中注明来源
-- [ ] commit 时间戳落在比赛 72h 窗口内
+- [ ] This PR does one thing
+- [ ] `make dev` still starts everything after merge
+- [ ] New third-party dependencies recorded in the README dependency section
+- [ ] Borrowed external code or ideas credited in the README acknowledgements
+- [ ] Commit timestamps fall inside the 72h contest window — n/a, the project is no longer a contest entry
+
+## Next
+
+<!-- Describe the next capability or any follow-up work. -->
