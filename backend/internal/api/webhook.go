@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/ecstasoy/LGTM/backend/internal/api/middleware"
 	"github.com/gin-gonic/gin"
 
 	gh "github.com/ecstasoy/LGTM/backend/internal/github"
@@ -106,9 +106,8 @@ var allowedPRActions = map[string]bool{
 // Idempotent: an existing review for the same (owner, repo, pr, head_sha) is skipped; only the notification is pushed
 func WebhookGitHub(d Deps, webhookSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "read body: " + err.Error()})
+		body, ok := middleware.ReadBody(c, middleware.WebhookBodyLimit)
+		if !ok {
 			return
 		}
 
@@ -651,7 +650,7 @@ func runWebhookReview(d Deps, args webhookReviewArgs) {
 	if d.Store != nil {
 		// a webhook-created review is owned by the PR author (there is no login context, so ownership follows PR meta)
 		// that way the PR author sees and can delete their own repo's automatic reviews once logged in to lgtm.com
-		reviewID = persistReview(d.Store, pr, summaryBuf.String(), risksData, suggestionsData, budget, "webhook", args.PRAuthorLogin, string(locale))
+		reviewID = persistReview(ctx, d.Store, pr, summaryBuf.String(), risksData, suggestionsData, budget, "webhook", args.PRAuthorLogin, string(locale))
 	}
 
 	// push the bot review back to the PR (using the installation token)
