@@ -1,12 +1,12 @@
 .PHONY: help dev backend frontend install build test clean demo
 
-# 默认 target：列出可用命令
+# The default target lists available commands.
 help:
 	@echo "可用 target："
 	@echo "  install  装前后端依赖（go mod + pnpm install）"
 	@echo "  dev      并发起前后端（Ctrl-C 同时杀掉两侧）"
 	@echo "  backend  仅起 Go 后端 :8080"
-	@echo "  frontend 仅起 Next.js 前端 :3000（需 Node ≥ 20）"
+	@echo "  frontend 仅起 Next.js 前端 :3000（需 Node ≥ 24）"
 	@echo "  build    打产物（backend/bin/server + frontend/.next）"
 	@echo "  test     跑后端 go test"
 	@echo "  clean    清产物"
@@ -26,7 +26,7 @@ backend:
 	cd backend && go run ./cmd/server
 
 frontend:
-	@node -v | grep -qE 'v(2[0-9]|[3-9][0-9])' || { echo "需要 Node ≥ 20（当前 $$(node -v)），请先 nvm use 20"; exit 1; }
+	@node -v | grep -qE '^v(2[4-9]|[3-9][0-9]|[1-9][0-9]{2,})\.' || { echo "需要 Node ≥ 24（当前 $$(node -v)），请先 nvm use 24"; exit 1; }
 	cd frontend && pnpm dev
 
 build:

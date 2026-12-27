@@ -13,7 +13,7 @@
     "clsx": "^2.1.1",
     "highlight.js": "^11.11.1",
     "lucide-react": "^1.17.0",
-    "next": "16.2.6",
+    "next": "16.4.6",
     "react": "19.0.0",
     "react-diff-viewer-continued": "4.2.2",
     "react-dom": "19.0.0",
@@ -24,16 +24,16 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.1.13",
-    "@types/node": "22.10.5",
+    "@types/node": "24.19.4",
     "@types/react": "19.0.7",
     "@types/react-dom": "19.0.3",
-    "postcss": "8.5.1",
+    "postcss": "8.5.23",
     "tailwindcss": "4.1.13",
     "typescript": "5.7.3",
     "vitest": "^3.2.7"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "packageManager": "pnpm@10.33.4+sha512.1c67b3b359b2d408119ba1ed289f34b8fc3c6873412bec6fd264fbdc82489e510fcbecb9ce9d22dae7f3b76269d8441046014bdca53b9979cd7a561ad631b800"
 }

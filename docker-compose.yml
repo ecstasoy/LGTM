@@ -1,18 +1,17 @@
-# 本地开发 / 集成测试用的 compose 编排
-# 生产部署（Fly.io / Render / Railway）走平台原生配置；本文件不作为生产 manifest
-#
-# 启动：docker compose up --build
-# 前端: http://localhost:3000  ·  后端: http://localhost:8080
+# Local development and integration tests; production uses platform-native configuration.
+# Start with docker compose up --build; frontend :3000 and backend :8080 bind to loopback.
 #
 # Postgres / Redis are wired up in production (Fly secrets) but stay opt-in here: local dev defaults to
 # SQLite + in-memory cache, and you get the deployed shape by uncommenting the two URLs on the backend.
 
 services:
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: lgtm-backend
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       PORT: "8080"
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
@@ -20,21 +19,24 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.deepseek.com}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      SQLITE_PATH: /app/data/reviews.db
+      SQLITE_PATH: /data/reviews.db
+      RAG_DB_PATH: /data/rag.db
       # Uncomment to mirror production (Postgres store + Redis cache):
       # POSTGRES_URL: postgres://lgtm:lgtm@postgres:5432/lgtm?sslmode=disable
       # REDIS_URL: redis://redis:6379/0
     volumes:
-      - backend-data:/app/data
+      - backend-data:/data
     restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        BACKEND_URL: http://backend:8080
     container_name: lgtm-frontend
     ports:
-      - "3000:3000"
-    environment:
-      BACKEND_URL: http://backend:8080
+      - "127.0.0.1:3000:3000"
     depends_on:
       - backend
     restart: unless-stopped
@@ -48,7 +50,7 @@ services:
       POSTGRES_PASSWORD: lgtm
       POSTGRES_DB: lgtm
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg-data:/var/lib/postgresql/data
     healthcheck:
@@ -62,7 +64,7 @@ services:
     image: redis:7-alpine
     container_name: lgtm-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

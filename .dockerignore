@@ -1,15 +1,15 @@
-# Docker 构建上下文 = repo root（backend/Dockerfile 用）
-# 目的：indexrepo 启动时要扫全仓做 RAG 预索引；context = root 才能 COPY backend + frontend + docs
-# 大型 / 私有 / 构建产物全部排除：减小镜像体积 + 避免泄露 .env / .claude
+# Both Dockerfiles use the repository root as their build context.
+# The backend indexes repository sources, excluding private and generated files.
+# Nested dependency and build directories must also be excluded.
 #
-# 注意：pattern 不带 `**/` 时只匹配根；node_modules 在 frontend/ 下要用 **/node_modules
+# Patterns below cover local metadata, dependencies, artifacts and secrets.
 
-# 版本控制 / 元数据
+# Version control and metadata
 .git
 .github
 .DS_Store
 
-# IDE / 工具私有
+# Private IDE and tool state
 .idea
 .vscode
 .claude
@@ -17,21 +17,21 @@
 .cache
 .turbo
 
-# 依赖目录（任意深度都要排）
+# Dependencies at any depth
 **/node_modules
 **/__pycache__
 **/.pytest_cache
 **/.venv
 **/venv
 
-# 构建产物（任意深度）
+# Build artifacts at any depth
 **/.next
 **/dist
 **/build
 **/out
 **/target
 
-# 数据 / 二进制产物（包含 SQLite 文件）
+# Data and binaries, including SQLite files
 **/data
 backend/server
 backend/indexrepo
@@ -41,12 +41,21 @@ backend/indexrepo
 **/*.db-shm
 **/*.log
 
-# 本地秘钥
+# Local secrets
 .env
 .env.*
-!.env.example
 **/.env
 **/.env.*
+!.env.example
 
-# 临时
+# Temporary files
 **/*.tmp
+
+# Local instructions and unpublished planning documents must not enter either image.
+**/AGENTS.md
+**/CLAUDE.md
+docs/agent-application-completion-tracker.md
+docs/agent-engineering-backlog.md
+docs/self-hosting-readiness.md
+docs/competitor-signals.md
+docs/hardening-list.md

@@ -46,9 +46,9 @@ A few limits are worth stating outright:
 
 Requirements:
 
-- Go 1.25+
-- Node 20+
-- pnpm 10+
+- Go 1.26+ (`go.mod` selects toolchain `go1.27.4`; keep `GOTOOLCHAIN=auto`)
+- Node 24 LTS (minimum Node 24)
+- pnpm 10.33.4 (`frontend/package.json` pins the package manager)
 
 Install and start:
 
@@ -56,6 +56,12 @@ Install and start:
 make install
 make dev
 ```
+
+Use Node 24 locally (`nvm install 24 && nvm use 24`) and enable Corepack (`corepack enable`) before installing. `frontend/pnpm-lock.yaml` is the only frontend lockfile. CI and every frontend container stage also use Node 24; the container base is pinned to a multi-architecture digest.
+
+For containers, run `docker compose up --build` from the repository root. Both build contexts are the repository root, with explicit Dockerfile paths. All published ports bind to `127.0.0.1`; the backend still uses SQLite and in-memory cache unless the optional Postgres/Redis URLs in Compose are enabled. Next.js embeds API rewrites during the build: Compose passes `BACKEND_URL=http://backend:8080` as a build argument. For a different backend, rebuild with `--build-arg BACKEND_URL=<url>`; changing only the running frontend's environment does not change rewrites.
+
+Compose keeps `reviews.db` and `rag.db` in the existing `backend-data` volume, mounted at `/data`. Fresh volumes inherit the non-root app user’s ownership from the image. Existing volumes keep their contents and permissions; an existing root-owned volume needs an operator-managed permission repair for UID/GID 1000 before use. Rebuilding the image does not change ownership inside an existing volume.
 
 Default ports:
 

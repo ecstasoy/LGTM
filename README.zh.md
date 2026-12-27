@@ -46,9 +46,9 @@ LGTM 是一个面向 GitHub Pull Request 的评审助手。它会拉取 PR 元�
 
 依赖：
 
-- Go 1.25+
-- Node 20+
-- pnpm 10+
+- Go 1.26+（`go.mod` 选择工具链 `go1.27.4`，保持 `GOTOOLCHAIN=auto`）
+- Node 24 LTS（最低 Node 24）
+- pnpm 10.33.4（由 `frontend/package.json` 固定包管理器版本）
 
 安装并启动：
 
@@ -56,6 +56,12 @@ LGTM 是一个面向 GitHub Pull Request 的评审助手。它会拉取 PR 元�
 make install
 make dev
 ```
+
+本地先选择 Node 24（`nvm install 24 && nvm use 24`），并启用 Corepack（`corepack enable`）再安装依赖。`frontend/pnpm-lock.yaml` 是前端唯一锁文件。CI 与前端容器所有阶段同样使用 Node 24，容器基础镜像固定到多架构摘要。
+
+容器运行方式：在仓库根目录执行 `docker compose up --build`。两个服务均以仓库根目录作为构建上下文，并明确指定 Dockerfile 路径。所有发布端口绑定 `127.0.0.1`；除非启用 Compose 中可选的 Postgres/Redis URL，后端仍使用 SQLite 和内存缓存。Next.js 在构建时写入 API rewrite，Compose 通过构建参数传入 `BACKEND_URL=http://backend:8080`。若后端地址不同，请使用 `--build-arg BACKEND_URL=<url>` 重新构建；仅修改前端运行时环境变量不会更新 rewrite。
+
+Compose 将 `reviews.db` 与 `rag.db` 保存在既有的 `backend-data` 卷中，挂载到 `/data`。新卷继承镜像内非 root 用户 app 的目录属主；已有卷保留原有内容和权限。如果已有卷归 root 所有，需由运维人员在使用前修复权限，使 UID/GID 1000 可写。重新构建镜像不会更改已有卷内的属主。
 
 默认端口：
 
