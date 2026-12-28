@@ -46,24 +46,13 @@ func PushNotification(ctx context.Context, cache store.Cache, login string, n No
 	if n.CreatedAt == "" {
 		n.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	key := notifKey(login)
-	raw, _, err := cache.Get(ctx, key)
+	out, err := json.Marshal(n)
 	if err != nil {
-		slog.Warn("notif get existing failed", "err", err, "login", login)
-		// carry on and treat it as fresh
+		slog.Warn("notif encode failed", "err", err, "login", login)
+		return
 	}
-	var existing []Notification
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &existing)
-	}
-	// new ones go to the front (newest first)
-	existing = append([]Notification{n}, existing...)
-	if len(existing) > notifMaxPerUser {
-		existing = existing[:notifMaxPerUser]
-	}
-	out, _ := json.Marshal(existing)
-	if err := cache.Set(ctx, key, out, notifTTL); err != nil {
-		slog.Warn("notif set failed", "err", err, "login", login)
+	if err := cache.PrependJSON(ctx, notifKey(login), out, notifMaxPerUser, notifTTL); err != nil {
+		slog.Warn("notif append failed", "err", err, "login", login)
 	}
 }
 

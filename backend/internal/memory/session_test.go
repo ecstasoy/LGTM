@@ -183,6 +183,12 @@ func (e *errCache) Set(_ context.Context, _ string, _ []byte, _ time.Duration) e
 func (e *errCache) Incr(_ context.Context, _ string, _ time.Duration) (int64, error) {
 	return 0, nil
 }
+func (e *errCache) PrependJSON(_ context.Context, _ string, _ []byte, _ int, _ time.Duration) error {
+	if e.getErr != nil {
+		return e.getErr
+	}
+	return e.setErr
+}
 func (e *errCache) Delete(_ context.Context, _ string) error { return nil }
 
 func pad(i int, prefix string) string {
